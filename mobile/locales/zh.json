@@ -1,0 +1,9 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "拾音",
+    "NSLocalNetworkUsageDescription": "拾音需要连接你在局域网中的私人同步服务。"
+  },
+  "android": {
+    "app_name": "拾音"
+  }
+}

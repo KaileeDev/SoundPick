@@ -1,0 +1,7 @@
+{
+  "name": "yinxinle-legacy",
+  "version": "0.5.0",
+  "main": "index.ts",
+  "private": true,
+  "peerDependencies": { "expo": "^51.0.0", "react": "18.2.0", "react-native": "0.74.5" }
+}

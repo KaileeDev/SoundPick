@@ -1,0 +1,68 @@
+{
+  "expo": {
+    "name": "拾音",
+    "slug": "yinxinle",
+    "version": "0.6.1",
+    "scheme": "yinxinle",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.yinxinle.music",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleAllowMixedLocalizations": true,
+        "NSLocalNetworkUsageDescription": "拾音需要连接你在局域网中的私人同步服务。",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      },
+      "buildNumber": "12"
+    },
+    "android": {
+      "package": "app.yinxinle.music",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#3269DA"
+      },
+      "permissions": [
+        "android.permission.INTERNET"
+      ],
+      "predictiveBackGestureEnabled": true,
+      "versionCode": 16
+    },
+    "web": {
+      "favicon": "./assets/favicon-monochrome.png",
+      "name": "拾音 · SoundPick",
+      "shortName": "拾音",
+      "bundler": "metro",
+      "themeColor": "#111111",
+      "backgroundColor": "#111111"
+    },
+    "locales": {
+      "en": "./locales/en.json",
+      "zh": "./locales/zh.json",
+      "zh-Hans": "./locales/zh.json",
+      "zh-Hant": "./locales/zh.json"
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false
+        }
+      ],
+      "expo-document-picker",
+      "expo-secure-store",
+      "expo-sharing",
+      "./plugins/with-local-sync.cjs",
+      "./plugins/with-media-entry.cjs",
+      "./plugins/with-mac-catalyst.cjs",
+      "expo-router"
+    ]
+  }
+}

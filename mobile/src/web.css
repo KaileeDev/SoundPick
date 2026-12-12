@@ -1,0 +1,19 @@
+html, body, #root { height: 100%; margin: 0; }
+body { -webkit-font-smoothing: antialiased; background: #111111; color-scheme: dark; }
+* { box-sizing: border-box; }
+::selection { background: #E7E7E7; color: #111111; }
+input { outline-color: var(--yxl-focus, #111111); }
+button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible, [role="checkbox"]:focus-visible, [role="radio"]:focus-visible, [role="slider"]:focus-visible { outline: 2px solid var(--yxl-focus, #111111); outline-offset: 2px; }
+::-webkit-scrollbar { width: 5px; height: 4px; }
+::-webkit-scrollbar-thumb { background: #CCCCCC; border-radius: 5px; }
+html[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #555555; }
+
+[data-testid^="drag-handle-"] { touch-action: none; cursor: grab; }
+
+[data-horizontal-shelf="true"] { cursor: grab; user-select: none; -webkit-user-select: none; }
+[data-horizontal-shelf="true"] [role="button"], [data-horizontal-shelf="true"] img { cursor: inherit; }
+[data-horizontal-shelf="true"][data-dragging="true"] { cursor: grabbing; }
+[data-horizontal-shelf="true"]:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+[data-testid="swipe-artwork"] { touch-action: pan-y; user-select: none; cursor: grab; }
+[data-testid="swipe-artwork"] img { pointer-events: none; -webkit-user-drag: none; }
+[data-testid="player-heading"], [data-testid="mini-swipe"] { touch-action: pan-x; }

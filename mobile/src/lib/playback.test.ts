@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, previousPlayed, pushPlayHistory, waitForPlayback } from './playback';
+import { Track } from './model';
+const tracks: Track[] = ['a', 'b', 'c'].map(id => ({ id, title: id, artist: '', album: '', duration: 48, source: 'demo', cover: 'coast' }));
+test('playback restoration preserves queue/order/progress and discards missing tracks and corrupt state', () => {
+  const raw = { version: 1, currentId: 'b', queueIds: ['c', 'b', 'deleted', 'b'], position: 23.5, mode: 'shuffle', volume: .3, historyIds: ['a','deleted'], updatedAt: 1 };
+  const state = decodePlayerSnapshot(JSON.stringify(raw), tracks)!;
+  assert.deepEqual(state.queueIds, ['c','b']); assert.deepEqual(state.historyIds, ['a']); assert.equal(state.position, 23.5);
+  assert.equal(state.lastPlayedId, 'b');
+  assert.equal(decodePlayerSnapshot(JSON.stringify({...raw,lastPlayedId:'a'}), tracks)?.lastPlayedId, 'a');
+  assert.equal(decodePlayerSnapshot(JSON.stringify({...raw,lastPlayedId:null}), tracks)?.lastPlayedId, null);
+  assert.equal(decodePlayerSnapshot(JSON.stringify({...raw,nextTrackId:'c'}), tracks)?.nextTrackId, 'c');
+  for (const nextTrackId of ['deleted', 'a', 'b', null]) assert.equal(decodePlayerSnapshot(JSON.stringify({...raw,nextTrackId}), tracks)?.nextTrackId, null);
+  for (const patch of [{currentId:'missing'}, {position:-1}, {volume:2}, {mode:'invalid'}, {queueIds:'bad'}]) assert.equal(decodePlayerSnapshot(JSON.stringify({...raw,...patch}), tracks), null);
+});
+test('previous in shuffle follows actual history, including after a deleted song', () => {
+  let history = pushPlayHistory([], 'a', 'c'); history = pushPlayHistory(history, 'c', 'b');
+  const previous = previousPlayed(history, 'b', tracks)!;
+  assert.equal(previous.track.id, 'c'); assert.deepEqual(previous.history, ['a']);
+  assert.equal(previousPlayed([...history, 'deleted'], 'b', tracks)?.track.id, 'c');
+  assert.equal(previousPlayed([], 'a', tracks), null);
+  assert.deepEqual(pushPlayHistory(['a'], 'a', 'c'), ['a'], 'canceled targets never duplicate the last successfully played song');
+});
+test('private playback snapshots keep unplayed online queue entries without adding them to the library', () => {
+  const online: Track = { id: 'catalog:kg:unplayed', title: '未播放的下一首', artist: '许嵩', album: '', cover: 'coast', duration: 238, source: 'custom', platform: 'kg', musicInfo: { songmid: 'unplayed' } };
+  const raw = { version: 1, currentId: 'a', queueIds: ['a', online.id], queueTracks: [online, { ...online, id: 'invalid', source: 'url', url: 'javascript:alert(1)' }], position: 12, mode: 'order', volume: .5, historyIds: [], updatedAt: 1 };
+  const state = decodePlayerSnapshot(JSON.stringify(raw), tracks)!;
+  assert.deepEqual(state.queueIds, ['a', online.id]); assert.deepEqual(state.queueTracks, [online]);
+  assert.equal(tracks.length, 3);
+  assert.deepEqual(decodePlayerSnapshot(JSON.stringify(raw), tracks, new Set([online.id]))?.queueIds, ['a']);
+  assert.equal(decodePlayerSnapshot(JSON.stringify({ ...raw, currentId: online.id }), tracks, new Set([online.id])), null);
+  assert.equal(decodePlayerSnapshot(JSON.stringify({ ...raw, queueTracks: {} }), tracks), null);
+  assert.equal(decodePlayerSnapshot(JSON.stringify({ ...raw, queueTracks: Array(10001).fill(online) }), tracks), null);
+});
+test('loading is not playing; canceled old waits cannot complete a newer play request', async () => {
+  const old = new AbortController(); const state = { isLoaded: false, playing: false, isBuffering: true };
+  const result = waitForPlayback(() => state, old.signal, 'playing', 1000);
+  old.abort(); await assert.rejects(result, {name:'AbortError'});
+  state.isLoaded = true;
+  await assert.rejects(waitForPlayback(() => state, new AbortController().signal, 'playing', 20), /超时/);
+  state.playing = true; state.isBuffering = false;
+  await waitForPlayback(() => state, new AbortController().signal, 'playing', 20);
+});
+
+test('a stale buffering flag does not keep advancing audio in startup forever', async () => {
+  let time = 0;
+  await waitForPlayback(() => ({ isLoaded: true, playing: true, isBuffering: true, currentTime: time += .2 }), new AbortController().signal, 'playing', 500);
+});
+
+test('short previews fail before playback success while legitimate short recordings remain playable', async () => {
+  for (const actual of [11, 29, 60, 120]) {
+    assert.ok(incompleteAudioError(274, actual) instanceof IncompleteAudioError);
+    await assert.rejects(waitForPlayback(() => ({ isLoaded: true, playing: true, duration: actual }), new AbortController().signal, 'loaded', 1000, 274), /不完整音频/);
+  }
+  for (const [expected, actual] of [[274, 274.5], [274, 270], [29, 29], [48, 48], [274, 0], [274, Infinity], [0, 29]]) assert.equal(incompleteAudioError(expected, actual), null);
+  await waitForPlayback(() => ({ isLoaded: true, duration: 29 }), new AbortController().signal, 'loaded', 1000, 29);
+  let reads = 0;
+  await assert.rejects(waitForPlayback(() => ({ isLoaded: true, duration: ++reads > 1 ? 29 : 0 }), new AbortController().signal, 'loaded', 1000, 274), /只返回 29 秒/);
+  await assert.rejects(waitForPlayback(() => ({ isLoaded: true, playing: true, duration: 0 }), new AbortController().signal, 'playing', 20, 274), /超时/);
+});
+
+test('buffering only appears after a sustained stall and recovery uses actual clock progress', () => {
+  const monitor = new PlaybackStallMonitor();
+  const status = { isLoaded: true, playing: true, isBuffering: true, currentTime: 10 };
+  assert.equal(monitor.sample(status, true, 0).buffering, false);
+  assert.equal(monitor.sample(status, true, 749).buffering, false);
+  assert.equal(monitor.sample(status, true, 750).buffering, true);
+  assert.equal(monitor.sample(status, true, 7999).timedOut, false);
+  assert.equal(monitor.sample(status, true, 8000).timedOut, true);
+  status.currentTime = 10.5;
+  assert.equal(monitor.sample(status, true, 8100).buffering, false);
+  for (let i = 1; i <= 20; i++) {
+    status.currentTime += .5;
+    assert.equal(monitor.sample(status, true, 8100 + i * 500).timedOut, false);
+  }
+  assert.equal(monitor.sample(status, false, 30_000).buffering, false, 'pause/cancel cannot leave a buffering warning');
+  assert.equal(monitor.sample(status, true, 30_001).buffering, false, 'a new attempt gets its own stall interval');
+  assert.equal(monitor.sample({ ...status, error: 'failed' }, true, 40_000).buffering, false);
+});
+
+test('a time mix can stop on completion after reopening, only for its own ordered queue', () => {
+  const raw = { version: 1, currentId: 'b', queueIds: ['a','b'], position: 2, mode: 'order', volume: .8, historyIds: [], playOnce: true };
+  const decode = (patch: object) => decodePlayerSnapshot(JSON.stringify({ ...raw, ...patch }), tracks);
+  assert.equal(decode({})?.playOnce, true);
+  for (const patch of [{ playOnce: 'true' }, { playOnce: undefined }, { mode: 'repeat' }, { queueIds: ['a'] }]) {
+    assert.equal(decode(patch)?.playOnce, undefined);
+  }
+});
+
+test('background readiness can arrive before the next JS timer tick and releases listeners', async () => {
+  const state = { isLoaded: false, playing: false };
+  const listeners = new Set<() => void>();
+  const subscribe = (check: () => void) => {
+    listeners.add(check);
+    return { remove: () => { listeners.delete(check); } };
+  };
+  const controller = new AbortController();
+  const loaded = waitForPlayback(() => state, controller.signal, 'loaded', 1000, 0, subscribe);
+  assert.equal(listeners.size, 1);
+  state.isLoaded = true;
+  listeners.forEach(fn => fn());
+  assert.equal(listeners.size, 0);
+  await loaded;
+  const play = waitForPlayback(() => state, controller.signal, 'playing', 1000, 0, subscribe);
+  controller.abort();
+  await assert.rejects(play, { name: 'AbortError' });
+  assert.equal(listeners.size, 0);
+});
+
+test('Android mid-song rebuffering is monitored even when the decoder temporarily drops isLoaded', () => {
+  const monitor = new PlaybackStallMonitor();
+  const stalled = { isLoaded: false, playing: true, isBuffering: true, currentTime: 15 };
+  monitor.sample(stalled, true, 0);
+  assert.equal(monitor.sample(stalled, true, 8000).timedOut, true);
+  assert.equal(monitor.sample({ ...stalled, currentTime: 16 }, true, 8100).buffering, false);
+  assert.equal(monitor.sample({ ...stalled, playing: false }, true, 18000).timedOut, false);
+});
+
+test('iOS buffering while paused cannot cause a timeout, genuine waiting can recover', () => {
+  const monitor = new PlaybackStallMonitor();
+  const paused = { isLoaded: true, playing: false, timeControlStatus: 'paused', isBuffering: true, currentTime: 12 };
+  const waiting = { ...paused, timeControlStatus: 'waitingToPlayAtSpecifiedRate' };
+  monitor.sample(waiting, true, 0);
+  assert.equal(monitor.sample(paused, true, 9000).timedOut, false);
+  monitor.sample(waiting, true, 10000);
+  assert.equal(monitor.sample(waiting, true, 18000).timedOut, true);
+  assert.equal(monitor.sample(waiting, false, 19000).buffering, false);
+});

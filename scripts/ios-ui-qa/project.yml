@@ -1,0 +1,38 @@
+name: YinxinleQA
+options:
+  bundleIdPrefix: app.yinxinle.qa
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+    SWIFT_VERSION: '5.0'
+    CODE_SIGNING_ALLOWED: NO
+    TARGETED_DEVICE_FAMILY: '1,2'
+targets:
+  QAHost:
+    type: application
+    platform: iOS
+    sources: Host
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.yinxinle.qa.host
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  QATests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: Tests
+    dependencies:
+      - target: QAHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.yinxinle.qa.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: QAHost
+schemes:
+  YinxinleQA:
+    build:
+      targets:
+        QAHost: all
+        QATests: [test]
+    test:
+      targets: [QATests]

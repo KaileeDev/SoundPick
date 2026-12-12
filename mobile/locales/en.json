@@ -1,0 +1,9 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "SoundPick",
+    "NSLocalNetworkUsageDescription": "SoundPick connects to your private sync service on your local network."
+  },
+  "android": {
+    "app_name": "SoundPick"
+  }
+}

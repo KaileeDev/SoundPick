@@ -1,0 +1,21 @@
+{
+  "name": "yinxinle-workspace",
+  "version": "0.6.1",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix mobile ci",
+    "dev": "node scripts/dev.mjs",
+    "start": "npm --prefix mobile start",
+    "test": "node --test server/server.test.mjs scripts/source-proxy.test.mjs && npm --prefix mobile test",
+    "typecheck": "npm --prefix mobile run typecheck",
+    "test:e2e": "npm --prefix mobile run test:e2e",
+    "test:ios14": "node compat/ios14/audio.test.mjs",
+    "sync": "node --env-file=server/.env server/index.mjs",
+    "build:android": "bash scripts/build-native.sh android",
+    "build:mac": "bash scripts/build-mac.sh",
+    "build:ios-simulator": "bash scripts/build-native.sh ios",
+    "build:ios-ipa": "bash scripts/build-native.sh ios-ipa",
+    "build:ios14-ipa": "bash scripts/build-ios14.sh",
+    "lint": "npm --prefix mobile run lint"
+  }
+}

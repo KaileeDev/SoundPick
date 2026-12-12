@@ -1,0 +1,76 @@
+{
+  "name": "yinxinle",
+  "version": "0.6.1",
+  "main": "index.ts",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-audio"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.4.0",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/slider": "5.2.1",
+    "@react-native-masked-view/masked-view": "0.3.2",
+    "crypto-js": "^4.2.0",
+    "expo": "~58.0.21",
+    "expo-asset": "~58.0.20",
+    "expo-audio": "~58.0.10",
+    "expo-constants": "~58.0.14",
+    "expo-document-picker": "~58.0.4",
+    "expo-file-system": "~58.0.13",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-linear-gradient": "~58.0.3",
+    "expo-linking": "~58.0.15",
+    "expo-router": "~58.0.28",
+    "expo-secure-store": "~58.0.2",
+    "expo-sharing": "~58.0.21",
+    "expo-status-bar": "~58.0.4",
+    "expo-system-ui": "~58.0.7",
+    "fflate": "^0.8.3",
+    "jsencrypt": "^3.5.4",
+    "lucide-react-native": "^1.64.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.10.1",
+    "react-native-screens": "~4.30.0",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4",
+    "react-native-webview": "14.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/crypto-js": "^4.2.2",
+    "@types/react": "~19.3.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~58.0.4",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/lib/*.test.ts",
+    "test:e2e": "playwright test",
+    "export:web": "expo export --platform web",
+    "native:ios": "expo run:ios",
+    "native:android": "expo run:android",
+    "prebuild": "expo prebuild",
+    "lint": "expo lint",
+    "build:source-runtime": "node scripts/build-source-runtime.mjs",
+    "prestart": "npm run build:source-runtime",
+    "preweb": "npm run build:source-runtime",
+    "preexport:web": "npm run build:source-runtime"
+  },
+  "private": true,
+  "type": "module"
+}
