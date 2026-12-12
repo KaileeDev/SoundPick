@@ -1,6 +1,6 @@
 {
   "name": "yinxinle-ios14",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "main": "index.ts",
   "private": true,
   "dependencies": {

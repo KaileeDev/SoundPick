@@ -22,10 +22,15 @@ export function selectRelease(data: unknown, installed: string, target: keyof ty
   for (const row of data) {
     const version = parts(row?.tag_name);
     if (!version || row.draft !== false || row.prerelease !== false || !newer(version, best)) continue;
-    if (!Array.isArray(row.assets) || !row.assets.some((a: { name?: string; state?: string; size?: number }) =>
-      a?.name === packages[target] && a.state === 'uploaded' && Number(a.size) > 0)) continue;
+    if (!Array.isArray(row.assets)) continue;
+    const name = packages[target];
+    const asset = row.assets.find((a: { name?: string }) => a?.name === name);
+    if (asset?.state !== 'uploaded' || !Number.isSafeInteger(asset.size) || asset.size <= 0 ||
+        asset.size > 250 * 1024 * 1024 || typeof asset.digest !== 'string' ||
+        !/^sha256:[0-9a-f]{64}$/.test(asset.digest)) continue;
     best = version;
-    result = { version: version.join('.'), url: 'https://github.com/' + repo + '/releases/tag/' + row.tag_name };
+    result = { version: version.join('.'), name, size: Number(asset.size), digest: String(asset.digest).slice(7),
+      url: 'https://github.com/' + repo + '/releases/download/' + row.tag_name + '/' + name };
   }
   return result;
 }
