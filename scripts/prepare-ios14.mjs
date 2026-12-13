@@ -82,12 +82,15 @@ for (const file of ['src/components/AlbumBrowser.tsx', 'src/components/player/Pl
 // This callback is web-only and absent from SDK 51 native ScrollView types.
 await patch('src/components/HorizontalShelf.tsx', 'scroll.current?.getNativeScrollRef()', '(scroll.current as unknown as { getNativeScrollRef?: () => unknown } | null)?.getNativeScrollRef?.()');
 // A released queue must not remain playable through an old native lock-screen item.
+// A normal cancellation (route loss or sleep timer) must retain its item and
+// measured position for manual resume. Only detach a released song/queue.
 {
  const p = path.join(target, 'src/state/PlayerContext.tsx');
- let text = await readFile(p, 'utf8');
- text = text.replace("attempt.current?.abort(); dependencies.current.sources.cancelResolve(); player.pause();", "attempt.current?.abort(); dependencies.current.sources.cancelResolve(); player.pause(); player.setActiveForLockScreen(false); player.replace(null);");
- text = text.replaceAll("cancel(); loadedId.current = ''; setLoadedTrackId('');", "cancel(); player.setActiveForLockScreen(false); player.replace(null); loadedId.current = ''; setLoadedTrackId('');");
- await writeFile(p, text);
+ const text = await readFile(p, 'utf8');
+ const release = "cancel(); loadedId.current = ''; setLoadedTrackId('');";
+ if (text.split(release).length !== 5) throw new Error('Review all four queue and file release paths');
+ await writeFile(p, text.replaceAll(release,
+   "cancel(); player.setActiveForLockScreen(false); player.replace(null); loadedId.current = ''; setLoadedTrackId('');"));
 }
 await patch('src/state/OfflineContext.tsx', "import { fetch as expoFetch } from 'expo/fetch';", "import { receiveLegacyAudio } from 'yinxinle-legacy/download';");
 await patch('src/state/OfflineContext.tsx', "{ AudioInventoryEntry }", "{ AudioInventoryEntry, audioSignature }");

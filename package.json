@@ -1,6 +1,6 @@
 {
   "name": "yinxinle-workspace",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "private": true,
   "scripts": {
     "setup": "npm --prefix mobile ci",

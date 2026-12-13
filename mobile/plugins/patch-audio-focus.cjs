@@ -57,7 +57,7 @@ module.exports = function patchAudioFocus(files, replace) {
     updateJob = playerScope.launch {
       while (needsClock()) {
         val period = updateInterval.toLong().coerceAtLeast(1L)
-        delay(if (economy && ref.isPlaying) maxOf(period, 1500L) else period)
+        delay(if (economy && ref.isPlaying) maxOf(period, 2000L) else period)
         if (needsClock()) sendStatusUpdate()
       }
     }
@@ -97,32 +97,79 @@ module.exports = function patchAudioFocus(files, replace) {
     }
   }
 
-  private fun personalOutput(device: android.media.AudioDeviceInfo): Boolean {
-    if (!device.isSink) return false
-    return when (device.type) {
+  private var lastMediaOutput: SoundPickRoute? = null
+
+  private fun classify(device: android.media.AudioDeviceInfo): SoundPickRoute {
+    val headset = when (device.type) {
       android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
       android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
-      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
       android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
       android.media.AudioDeviceInfo.TYPE_HEARING_AID,
       android.media.AudioDeviceInfo.TYPE_BLE_HEADSET -> true
       else -> false
     }
+    val wireless = when (device.type) {
+      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+      android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER,
+      android.media.AudioDeviceInfo.TYPE_BLE_BROADCAST -> true
+      else -> false
+    }
+    return SoundPickRoute(device.id, headset, wireless)
   }
 
+  private fun mediaOutput(): SoundPickRoute? {
+    if (Build.VERSION.SDK_INT < 33) return null
+    val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+    return runCatching {
+      audioManager.getAudioDevicesForAttributes(music).singleOrNull()?.let { classify(it) }
+    }.getOrNull()
+  }
+
+  private fun canResumeOutput(): Boolean {
+    val previous = lastMediaOutput ?: return true
+    if (!previous.headset && !previous.wireless) return true
+    return SoundPickRoute.safeSwitch(previous, mediaOutput())
+  }
+
+  private fun monitoredOutput(device: android.media.AudioDeviceInfo) =
+    device.isSink && classify(device).let { it.headset || it.wireless }
+
   private val soundPickDevices = object : android.media.AudioDeviceCallback() {
+    override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
+      // Do not replace the pre-interruption route while a resume is pending.
+      if (added.any { monitoredOutput(it) } && players.values.none { it.isPaused }) {
+        val previous = lastMediaOutput
+        if (previous == null || (!previous.wireless && !previous.headset)) {
+          mediaOutput()?.let { lastMediaOutput = it }
+        }
+      }
+    }
+
     override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
-      // Device inventory is not the active route. Use it only to revoke
-      // pending recovery, never to auto-play or interrupt another output.
-      if (players.values.none { it.isPaused } || removed.none { personalOutput(it) }) return
-      if (audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { personalOutput(it) }) {
+      if (removed.none { monitoredOutput(it) }) return
+      val previous = lastMediaOutput
+      val next = mediaOutput()
+      val removedPrevious = previous != null && removed.any { it.isSink && it.id == previous.id }
+      val remaining = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { monitoredOutput(it) }
+      if (SoundPickRoute.stopOnRemoval(previous, next, removedPrevious,
+          players.values.any { it.isPlaying }, remaining)) {
         stopForRouteLoss()
       }
+      lastMediaOutput = next
     }
   }
 
   private val ringerModeReceiver = RingerModeReceiver {`, 1, 'audio route loss');
+  moduleSource = replace(moduleSource, '\n    val focusResult = requestAudioFocus()',
+    '\n    lastMediaOutput = mediaOutput()\n    val focusResult = requestAudioFocus()', 1, 'capture media output');
+  moduleSource = replace(moduleSource, '        AudioManager.AUDIOFOCUS_GAIN -> {',
+    `        AudioManager.AUDIOFOCUS_GAIN -> {
+          if (players.values.any { it.isPaused } && !canResumeOutput()) {
+            stopForRouteLoss()
+            return@launch
+          }`, 1, 'recheck interrupted route');
   moduleSource = replace(moduleSource,
     '      context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))',
     `      context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))

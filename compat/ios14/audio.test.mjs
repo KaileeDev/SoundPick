@@ -116,7 +116,12 @@ await test('metadata only refreshes an active session and cannot revive a replac
   assert.equal(calls.length, count);
 });
 await test('native rejected operation is reported without unhandled rejection', async () => {
-  native.audioPlay = () => Promise.reject(Error('session denied')); player.play(); await flush(); assert.equal(player.currentStatus.error, 'session denied');
+  const play = native.audioPlay;
+  try {
+    native.audioPlay = () => Promise.reject(Error('session denied'));
+    player.play(); await flush();
+    assert.equal(player.currentStatus.error, 'session denied');
+  } finally { native.audioPlay = play; }
 });
 await test('an interruption is delivered even when the engine is already paused', async () => {
   const probe = new LegacyAudioPlayer({ updateInterval: 500 });
@@ -129,6 +134,22 @@ await test('an interruption is delivered even when the engine is already paused'
   emit(probe, { playing: true });
   assert.deepEqual(observed, [true, false]);
   sub.remove();
+  probe.remove();
+});
+await test('route loss and manual pause preserve the item and measured position for explicit resume', async () => {
+  const probe = new LegacyAudioPlayer({ updateInterval: 500 });
+  probe.mount();
+  probe.replace('file:///measured.wav');
+  const generation = probe.currentStatus.generation;
+  emit(probe, { currentTime: 19.625, playing: true });
+  const start = calls.length;
+  emit(probe, { currentTime: 19.625, soundPickInterrupted: true, soundPickRouteLost: true });
+  probe.pause();
+  assert.equal(probe.currentTime, 19.625);
+  assert.equal(probe.playing, false);
+  assert.equal(probe.currentStatus.generation, generation);
+  probe.play();
+  assert.deepEqual(calls.slice(start).map(c => c[0]), ['audioPause', 'audioPlay']);
   probe.remove();
 });
 await test('unmount cancels late seek and Asset while preserving saved progress', async () => {

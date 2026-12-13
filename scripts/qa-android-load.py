@@ -1,7 +1,7 @@
 """Time-bound two CPU workers on the dedicated demo AVD, never on the host.
 
 python3 scripts/qa-android-load.py emulator-5588 --minutes 15 --order SONG1 ... SONG6
-Add --quiet to measure with no guest workers. Use the same AVD and queue for both.
+Add --quiet to measure with no guest workers for up to 360 minutes. Use the same AVD and queue for both.
 """
 import argparse
 from pathlib import Path
@@ -77,7 +77,10 @@ def run(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('serial')
-    parser.add_argument('--minutes', type=int, choices=range(1, 61), default=15, metavar='1..60')
+    parser.add_argument('--minutes', type=int, choices=range(1, 361), default=15, metavar='1..360')
     parser.add_argument('--order', nargs=6, metavar='TITLE')
     parser.add_argument('--quiet', action='store_true')
-    run(parser.parse_args())
+    options = parser.parse_args()
+    if options.minutes > 60 and not options.quiet:
+        parser.error('Guest CPU load is limited to 60 minutes. Use --quiet for longer playback.')
+    run(options)

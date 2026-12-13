@@ -158,3 +158,26 @@ test('only active background playback reduces the periodic persistence rate', ()
   assert.equal(progressSaveInterval(true, true), 10000);
   assert.equal(progressSaveInterval(true, false), 5000);
 });
+
+test('twelve simulated hours of background progress retain freeze detection after many wraps and suspension', () => {
+  const clock = new PlayingClock();
+  const sample = { isLoaded: true, playing: true, currentTime: 0 };
+  let now = 0, checkpoints = 0, lastSave = 0;
+  for (let i = 0; i < 900; i++) {
+    for (let position = 0; position < 48; position += 2) {
+      sample.currentTime = position;
+      if (i === 480 && position === 8) now += 30_000;
+      assert.equal(clock.frozen(sample, now), false);
+      if (now - lastSave >= progressSaveInterval(true, true)) {
+        lastSave = now; checkpoints++;
+      }
+      now += 2000;
+    }
+    clock.reset();
+  }
+  assert.equal(now, 12 * 3600_000 + 30_000);
+  assert.ok(checkpoints >= 4319 && checkpoints <= 4321);
+  for (const dt of [0, 2000, 4000]) assert.equal(clock.frozen(sample, now + dt), false);
+  assert.equal(clock.frozen(sample, now + 6000), true);
+  assert.equal(clock.frozen({ ...sample, playing: false }, now + 8000), false);
+});

@@ -215,26 +215,47 @@ def run(serial, calls, minutes, order, focus, calls_from_sleep=False):
         titles = [first[0]]
         last_change = time.monotonic()
         samples = 0
+        session_pid = shell('pidof', PACKAGE).strip()
+        require(session_pid.isdigit(), 'Expected one player process')
+        next_checkpoint = 0
         print('START', first, flush=True)
         shell('input', 'keyevent', 'KEYCODE_SLEEP')
         try:
             wait_asleep()
             start = time.monotonic()
+            previous, sampled = first, start
+            largest_gap = 0.
             print('Asleep confirmed, starting timer', flush=True)
             while time.monotonic() - start < minutes * 60:
                 require(read_power()[0], 'Screen woke during soak')
                 current = media()
                 now = time.monotonic()
-                require(now - last_change < 65, f'No natural advance for 65 s: {current}')
+                largest_gap = max(largest_gap, now - sampled)
+                # Report observation times, not inferred audio start times. A
+                # new title first seen after the deadline still fails the run.
+                require(now - last_change < 65,
+                        f'65 s deadline missed: {previous} at {sampled - start:.2f}s -> '
+                        f'{current} at {now - start:.2f}s, gap since last transition {now - last_change:.2f}s')
+                previous, sampled = current, now
                 if current[1] == 'PLAYING' and current[0] != titles[-1]:
                     require(current[0] == order[(order.index(titles[-1]) + 1) % len(order)],
                             f'Unexpected sequence {titles[-1]} -> {current}')
                     titles.append(current[0])
                     print(round(now - start, 1), 's', len(titles) - 1, current[0], flush=True)
                     last_change = now
+                if now - start >= next_checkpoint:
+                    require(shell('pidof', PACKAGE).strip() == session_pid, 'Player process changed')
+                    memory = shell('cat', f'/proc/{session_pid}/status')
+                    rss = re.search(r'VmRSS:\s+(\d+) kB', memory)
+                    print('Checkpoint', round(now - start, 1), 's, player RSS KiB',
+                          rss[1] if rss else 'unknown', 'transitions', len(titles) - 1, flush=True)
+                    next_checkpoint += 900
                 samples += 1
-                time.sleep(3)
+                time.sleep(.5 if now - last_change >= 60 else 3)
             expect('PLAYING')
+            require(shell('pidof', PACKAGE).strip() == session_pid, 'Player process changed')
+            print('Playback window', round(time.monotonic() - start, 1), 's before pause,',
+                  'largest sampling gap', round(largest_gap, 2), 's', flush=True)
             require(len(titles) > 1, 'No transition')
             dispatch('pause')
             paused = expect('PAUSED')

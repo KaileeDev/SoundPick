@@ -3,21 +3,21 @@ import Foundation
 
 @main struct InterruptionTests {
   static func main() {
-    let allowedPorts: Set<String> = ["wired", "bt"]
-    for outputs in [["wired"], ["bt"], ["wired", "bt"]] {
-      precondition(!SoundPickInterruption.shouldStopOnRemoval(outputs: outputs, privatePorts: allowedPorts))
+    typealias Output = SoundPickInterruption.Output
+    let bt = Output.wireless("headset")
+    for outputs in [[Output.headphones], [bt]] {
+      precondition(!SoundPickInterruption.shouldStopOnRemoval(previous: [bt], outputs: outputs))
     }
-    for outputs in [[], ["speaker"], ["other"], ["bt", "speaker"]] {
-      precondition(SoundPickInterruption.shouldStopOnRemoval(outputs: outputs, privatePorts: allowedPorts))
+    for outputs: [Output] in [[], [.other], [.wireless("")], [.wireless("car")], [bt, .other], [.headphones, bt]] {
+      precondition(SoundPickInterruption.shouldStopOnRemoval(previous: [bt], outputs: outputs))
     }
-    let clock = SoundPickClock()
-    let ticks = (0..<120).map { Double($0) * 0.5 }
-    precondition(ticks.filter { clock.shouldPublish($0, playing: true) }.count == 120)
-    clock.economy = true
-    precondition(ticks.filter { clock.shouldPublish($0, playing: true) }.count == 40)
-    precondition(clock.shouldPublish(3, playing: true))
-    precondition(clock.shouldPublish(3, playing: false))
-    print("PASS output selection and 120 foreground / 40 background updates in 60 simulated seconds")
+    for old: [Output] in [[], [.other], [.headphones], [.wireless("car")], [bt, .other]] {
+      precondition(SoundPickInterruption.shouldStopOnRemoval(previous: old, outputs: [bt]))
+    }
+    precondition(SoundPickClock.interval(0.5, economy: false) == 0.5)
+    precondition(SoundPickClock.interval(0.5, economy: true) == 2)
+    precondition(SoundPickClock.interval(3, economy: true) == 3)
+    print("PASS wired, same wireless, unknown, mixed, changed wireless, foreground/background observer periods")
     let state = SoundPickInterruption()
     var count = 0
     func resume() { count += 1 }

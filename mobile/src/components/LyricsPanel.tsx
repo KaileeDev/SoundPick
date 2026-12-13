@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Platform, Pressable, Text, useWindowDimens
 import { FileText, RotateCcw, SlidersHorizontal, Upload } from 'lucide-react-native';
 import { Track, formatTime } from '../lib/model';
 import { LyricLine, LyricWord, lyricLineAt, lyricSeekTime } from '../lib/lyrics';
+import { useForeground } from '../state/useForeground';
 import { usePlayer } from '../state/PlayerContext';
 import { validSegment } from '../lib/listening';
 import { useVisibleLyrics } from '../state/PlaybackLyrics';
@@ -11,15 +12,17 @@ import { Button, IconButton, Label, Sheet } from './ui';
 
 function TimedWords({ words, offset, ink, muted }: { words: LyricWord[]; offset: number; ink: string; muted: string }) {
   const { playing, readPosition } = usePlayer();
+  const visible = useForeground();
   const [index, setIndex] = useState(-1);
   useEffect(() => {
+    if (!visible) return;
     const sample = () => setIndex(lyricLineAt(words, readPosition(), offset));
     sample();
     if (!playing) return;
     // Only this one line subscribes to word timing, never the whole list.
     const timer = setInterval(sample, 80);
     return () => clearInterval(timer);
-  }, [words, offset, playing, readPosition]);
+  }, [words, offset, playing, readPosition, visible]);
   return <>{words.map((cue, i) => <Text key={i} testID={i === index ? 'active-word' : undefined}
     style={{ color: i <= index ? ink : muted, textDecorationLine: i === index ? 'underline' : 'none' }}>{cue.text}</Text>)}</>;
 }
@@ -45,16 +48,17 @@ export function LyricsPanel({ track, time, duration, onSeek, immersive = false, 
       if (scrollRetry.current) clearTimeout(scrollRetry.current);
     };
   }, []);
+  const visible = useForeground();
   const activeIndex = document?.parsed.synced ? lyricLineAt(document.parsed.lines, time, current?.offset) : -1;
   useEffect(() => {
-    if (!following || !document?.parsed.synced) return;
+    if (!visible || !following || !document?.parsed.synced) return;
     scrollAttempts.current = 0;
     const frame = requestAnimationFrame(() => {
       if (activeIndex >= 0) list.current?.scrollToIndex({ index: activeIndex, viewPosition, animated: !reduceMotion });
       else list.current?.scrollToOffset({ offset: 0, animated: false });
     });
     return () => { cancelAnimationFrame(frame); if (scrollRetry.current) clearTimeout(scrollRetry.current); };
-  }, [document, activeIndex, following, reduceMotion, width, height, immersive, viewPosition, lyricScale, showSecondLine, textScale]);
+  }, [visible, document, activeIndex, following, reduceMotion, width, height, immersive, viewPosition, lyricScale, showSecondLine, textScale]);
   // Mouse wheels and keyboard scrolls have no native onScrollBeginDrag callback on web.
   useEffect(() => {
     if (Platform.OS !== 'web') return;

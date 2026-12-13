@@ -105,6 +105,7 @@ const withAudioSession = config => withDangerousMod(config, ['android', async co
     controls,
   }, replaceExactly);
   controls = focus.controls;
+  await fs.copyFile(path.join(__dirname, 'SoundPickRoute.java'), path.join(service, '../SoundPickRoute.java'));
   await Promise.all([fs.writeFile(modulePath, focus.moduleSource), fs.writeFile(basePath, focus.base), fs.writeFile(playerPath, focus.player)]);
 
   const drawable = path.join(android, 'res/drawable');

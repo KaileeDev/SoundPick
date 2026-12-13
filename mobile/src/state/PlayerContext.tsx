@@ -57,6 +57,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   const { sharePlayback, publishPlayback } = library;
   const player = useAudioPlayer(null, { updateInterval: 500 });
   const status = useAudioPlayerStatus(player);
+  const [hiddenClock, setHiddenClock] = useState<{ id: string; time: number } | null>(null);
   const lockScreenPlayer = useRef<typeof player | null>(null);
   const enginePlaying = status.playing || (Platform.OS === 'web' && player.playing);
   const waiting = Platform.OS !== 'web' && waitingForAudio(status);
@@ -188,12 +189,21 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   useEffect(() => {
     mounted.current = true;
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => dependencies.current.library.setNotice('后台播放初始化失败，前台播放仍可尝试。'));
-    const subscription = AppState.addEventListener('change', state => { if (state !== 'active') save(); });
+    const subscription = AppState.addEventListener('change', state => {
+      const s = latest.current;
+      if (state !== 'active') save();
+      setHiddenClock(state === 'background'
+        ? { id: s.current.id, time: loadedId.current === s.current.id ? s.status.currentTime : s.resumePosition }
+        : null);
+    });
     const audioEvents = player.addListener('playbackStatusUpdate', next => {
       // Route loss also applies while the next URL or native item is still
       // loading, before loadedId is set. Never let that work start on speaker.
       if ('soundPickRouteLost' in next && next.soundPickRouteLost === true) {
-        if (latest.current.loading) { cancel(); return; }
+        // A pending seek, segment replay or end event must also lose its
+        // right to start. The decoder can already be reporting an error.
+        if (latest.current.loading || wantsPlayback.current) cancel();
+        return;
       }
       eventError.current = next.error;
       // Playback can be resumed from a headset or the system media session.
@@ -245,7 +255,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     if (Platform.OS === 'web') return;
     const native = player as typeof player & { setSoundPickEconomy?: (enabled: boolean) => void };
     const adjust = (state: string) => {
-      native.setSoundPickEconomy?.(state === 'background' && !loading && !segment && !sleep);
+      native.setSoundPickEconomy?.(state === 'background' && !loading && !segment && sleep?.kind !== 'time');
     };
     adjust(AppState.currentState ?? 'active');
     const change = AppState.addEventListener('change', adjust);
@@ -611,7 +621,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     const p = proof.current;
     if (!p || p.verified || !enginePlaying) return;
     const delta = status.currentTime - p.last; p.last = status.currentTime;
-    if (delta > 0 && delta <= 2) p.advanced += delta;
+    if (delta > 0 && delta <= 2.5) p.advanced += delta;
     if (p.advanced >= 1) { p.verified = true; dependencies.current.sources.reportCheck(p.sourceId, 'playback', true, `「${p.track.title}」音频进度已实际推进。`, p.track.platform); }
   }, [status.currentTime, enginePlaying]);
   // Only explicitly enabled device sharing publishes progress; receiving never changes playback.
@@ -696,8 +706,14 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     dependencies.current.library.setNotice('播放队列已清空，音乐已暂停');
   }, [cancel, save, setNextTrackId, stopSegment]);
   const value = useMemo(() => ({ current, queue, nextTrackId, playing: (enginePlaying || waiting) && hasLoadedSong && !error, hasLoadedSong, loading, buffering, phase, error, ready, mode, volume, sleep, playOnce, segment, repeatSegment, stopSegment, playTrack, toggle, next, previous, seekWarning, readPosition, seek, setMode: changeMode, setVolume, removeFromQueue, setSleep, retry, cancel, releaseAudio, resumeRemote, overlay, playerTab, setPlayerTab, openLyrics, openPlayer, openAlbums, openQueue, closeOverlay, addToQueue, moveInQueue, clearQueue, streamInfo }), [current, queue, nextTrackId, hasLoadedSong, enginePlaying, waiting, loading, buffering, phase, error, ready, mode, volume, sleep, playOnce, segment, repeatSegment, stopSegment, playTrack, toggle, next, previous, seekWarning, readPosition, seek, changeMode, setVolume, removeFromQueue, setSleep, retry, cancel, releaseAudio, resumeRemote, overlay, playerTab, setPlayerTab, openLyrics, openPlayer, openAlbums, openQueue, closeOverlay, addToQueue, moveInQueue, clearQueue, streamInfo]);
+  // Separate the visible clock from engine events. Keep listeners and
+  // persistence live, but do not repaint the entire lyrics panel off-screen.
+  const displayedTime = hasLoadedSong ? status.currentTime || 0 : resumePosition;
+  const duration = hasLoadedSong ? status.duration || current.duration : current.duration;
+  const time = hiddenClock && enginePlaying ? (hiddenClock.id === current.id ? hiddenClock.time : 0) : displayedTime;
+  const clockValue = useMemo(() => ({ time, duration }), [time, duration]);
   return <PlayerContext.Provider value={value}>
-    <ClockContext.Provider value={{ time: hasLoadedSong ? status.currentTime || 0 : resumePosition, duration: hasLoadedSong ? status.duration || current.duration : current.duration }}>
+    <ClockContext.Provider value={clockValue}>
       <PlaybackLyricsContext.Provider value={lyrics}>{children}</PlaybackLyricsContext.Provider>
     </ClockContext.Provider>
   </PlayerContext.Provider>;

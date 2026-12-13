@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { openCurrentPlayer } from './navigation';
 import { readFile } from 'node:fs/promises';
 
-declare global { interface Window { listeningAudio: HTMLAudioElement[] } }
+declare global { interface Window { listeningAudio: HTMLAudioElement[]; visualTimers(): number[] } }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const state = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('yinxinle.player.v1') || '{}'));
 const clock = (page: Page) => page.evaluate(() => window.listeningAudio.at(-1)?.currentTime ?? -1);
@@ -305,4 +305,58 @@ test('an overdue sleep deadline wins over a suspended A/B loop at EOF', async ({
   await expect(button(page, '取消定时关闭')).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__afterDeadline)).toBe(0);
   expect((await state(page)).currentId).toBe('demo-coast');
+});
+
+test('hidden lyrics and countdown stop polling while audio advances, then catch up on return', async ({ page }) => {
+  await page.addInitScript(() => {
+    const timers = new Map<number, number>();
+    const every = window.setInterval.bind(window), clear = window.clearInterval.bind(window);
+    window.setInterval = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const id = every(fn, delay, ...args);
+      timers.set(id, delay ?? 0);
+      return id;
+    }) as typeof window.setInterval;
+    window.clearInterval = ((id?: number) => {
+      if (id != null) timers.delete(id);
+      clear(id);
+    }) as typeof window.clearInterval;
+    Object.assign(window, { visualTimers: () => [80, 1000].map(ms => [...timers.values()].filter(v => v === ms).length) });
+  });
+  await page.goto('/'); await openCurrentPlayer(page);
+  await button(page, '定时关闭').click();
+  await button(page, '15 分钟后暂停').click();
+  await expect(button(page, '取消定时关闭')).toBeVisible();
+  await page.getByRole('tab', { name: '播放器歌词', exact: true }).click();
+  const choose = page.waitForEvent('filechooser');
+  await button(page, '导入 LRC').click();
+  await (await choose).setFiles({ name: 'lock.lrc', mimeType: 'text/plain',
+    buffer: Buffer.from('[00:00]<00:00>海<00:12>风\n[00:25]归来') });
+  const timers = () => page.evaluate(() => window.visualTimers());
+  const visibility = (value: string) => page.evaluate(state => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, value);
+  await button(page, '开始播放').click();
+  await expect(page.getByTestId('active-word')).toHaveText('海');
+  await expect.poll(async () => (await timers())[0]).toBe(1);
+  const visible = await timers();
+  expect(visible[1]).toBeGreaterThan(0);
+  await visibility('hidden');
+  await expect.poll(async () => (await timers())[0]).toBe(0);
+  expect((await timers())[1]).toBeLessThan(visible[1]);
+  await page.evaluate(() => { window.listeningAudio.at(-1)!.currentTime = 14; });
+  await expect.poll(() => clock(page)).toBeGreaterThan(14.8);
+  await expect(page.getByTestId('active-word')).toHaveText('海');
+  await visibility('visible');
+  await expect(page.getByTestId('active-word')).toHaveText('风');
+  await expect.poll(timers).toEqual(visible);
+  for (let i = 0; i < 3; i++) {
+    await visibility('hidden');
+    await expect.poll(async () => (await timers())[0]).toBe(0);
+    await visibility('visible');
+    await expect.poll(timers).toEqual(visible);
+  }
+  await button(page, '暂停播放').click();
+  await expect.poll(() => playingCount(page)).toBe(0);
+  expect((await state(page)).position).toBeGreaterThan(14);
 });

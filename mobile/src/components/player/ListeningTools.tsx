@@ -2,20 +2,29 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Check, Moon, Repeat2, TimerOff, X } from 'lucide-react-native';
 import { usePlayer, usePlaybackClock } from '../../state/PlayerContext';
+import { useForeground } from '../../state/useForeground';
 import { useTheme } from '../../state/ThemeContext';
 import { formatTime } from '../../lib/model';
 import { validSegment } from '../../lib/listening';
 import { Button, IconButton, Label, Sheet } from '../ui';
 import Slider from '../PlatformSlider';
 
-function SleepOptions({ close }: { close: () => void }) {
-  const p = usePlayer(), { ui, colors } = useTheme();
+function useCountdown(enabled: boolean) {
+  const visible = useForeground();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (p.sleep?.kind !== 'time') return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [p.sleep]);
+    if (!enabled || !visible) return;
+    const tick = () => setNow(Date.now());
+    const initial = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => { clearTimeout(initial); clearInterval(timer); };
+  }, [enabled, visible]);
+  return now;
+}
+
+function SleepOptions({ close }: { close: () => void }) {
+  const p = usePlayer(), { ui, colors } = useTheme();
+  const now = useCountdown(p.sleep?.kind === 'time');
   return <>
     <Label style={ui.muted}>{p.sleep?.kind === 'time' ? '距暂停还有 ' + formatTime(Math.ceil((p.sleep.deadline - now) / 1000)) : p.segment ? '选择听完当前歌曲会退出片段复听。' : '按时暂停，或等最后一个音符落下。'}</Label>
     <View>{(['end', 15, 30, 60, 0] as const).map(n => {
@@ -74,12 +83,7 @@ export function SegmentButton({ tint }: { tint?: string }) {
 
 export function ListeningStatus({ tint }: { tint?: string }) {
   const p = usePlayer(), { ui, colors } = useTheme();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (p.sleep?.kind !== 'time') return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [p.sleep]);
+  const now = useCountdown(p.sleep?.kind === 'time');
   const text = p.segment ? '复听  ' + formatTime(p.segment.start) + ' – ' + formatTime(p.segment.end)
     : p.sleep?.kind === 'end' ? '曲终暂停' : p.sleep ? formatTime(Math.ceil((p.sleep.deadline - now) / 1000)) + ' 后暂停' : p.playOnce ? '播完这组暂停' : '';
   if (!text) return null;
