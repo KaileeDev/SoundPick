@@ -63,6 +63,7 @@ public final class YinxinleLegacyModule: Module {
     Function("audioReplace") { (id: String, uri: String, generation: Int) in self.audio.replace(id: id, uri: uri, generation: generation) }
     Function("audioPlay") { (id: String) in self.audio.play(id: id) }
     Function("audioPause") { (id: String) in self.audio.pause(id: id) }
+    Function("audioEconomy") { (id: String, enabled: Bool) in self.audio.setEconomy(id: id, enabled: enabled) }
     Function("audioVolume") { (id: String, volume: Double) in self.audio.setVolume(id: id, volume: volume) }
     Function("audioLockScreen") { (id: String, active: Bool, metadata: [String: Any]) in self.audio.setLockScreen(id: id, active: active, metadata: metadata) }
     Function("audioDispose") { (id: String) in self.audio.dispose(id: id) }

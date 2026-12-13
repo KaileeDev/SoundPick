@@ -16,7 +16,7 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
   const playerFile = path.join(ios, 'AudioPlayer.swift');
   let moduleText = await fs.readFile(moduleFile, 'utf8');
   let player = await fs.readFile(playerFile, 'utf8');
-  player = patch(player, '  var wasPlaying = false', '  let soundPickIntent = SoundPickInterruption()\n  var wasPlaying = false');
+  player = patch(player, '  var wasPlaying = false', '  let soundPickIntent = SoundPickInterruption()\n  let soundPickClock = SoundPickClock()\n  var wasPlaying = false');
   player = patch(player, '  func play(at rate: Float) {', '  func play(at rate: Float) {\n    soundPickIntent.request()');
   for (const declaration of ['func pause()', 'func replaceWithPreloadedItem(_ item: AVPlayerItem?)',
     'func replaceCurrentSource(source: AudioSource?)', 'public override func sharedObjectWillRelease()']) {
@@ -53,11 +53,21 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
       if active && options.contains(.shouldResume) {`);
   moduleText = patch(moduleText, '    case .oldDeviceUnavailable:\n      pauseAllPlayers()',
     `    case .oldDeviceUnavailable:
+      guard SoundPickInterruption.lostPrivateOutput() else { return }
       for player in registry.allPlayers.values {
         player.pause()
-        player.updateStatus(with: ["soundPickInterrupted": true, "playing": false])
+        player.updateStatus(with: ["soundPickInterrupted": true, "soundPickRouteLost": true, "playing": false])
       }
       pauseAllPlayers()`);
+  player = patch(player, '      self.updateStatus(with: [\n        "currentTime": time.seconds',
+    '      guard self.soundPickClock.shouldPublish(time.seconds, playing: self.isPlaying) else { return }\n      self.updateStatus(with: [\n        "currentTime": time.seconds');
+  moduleText = patch(moduleText, '      Function("pause") { player in\n        player.pause()',
+    `      Function("setSoundPickEconomy") { (player: AudioPlayer, enabled: Bool) in
+        DispatchQueue.main.async { player.soundPickClock.economy = enabled }
+      }
+
+      Function("pause") { player in
+        player.pause()`);
   await fs.copyFile(path.join(__dirname, 'SoundPickInterruption.swift'), path.join(ios, 'SoundPickInterruption.swift'));
   await fs.writeFile(moduleFile, moduleText);
   await fs.writeFile(playerFile, player);

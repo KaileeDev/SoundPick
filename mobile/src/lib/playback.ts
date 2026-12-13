@@ -107,3 +107,39 @@ export function waitForPlayback(read: () => PlaybackStatus, signal: AbortSignal,
     } catch { /* Polling remains available if the native listener is unavailable. */ }
   });
 }
+
+/** A ready decoder can stop advancing without ever reporting buffering.
+ * Require independent, timely samples. A suspended JS thread is not evidence
+ * that the underlying audio clock stopped. All times except position are ms. */
+export class PlayingClock {
+  private anchor?: number;
+  private since = 0;
+  private sampledAt = 0;
+  private repeats = 0;
+
+  reset() { this.anchor = undefined; }
+
+  frozen(status: PlaybackStatus, now: number) {
+    const position = status.currentTime;
+    if (!status.playing || !status.isLoaded || status.isBuffering || status.error ||
+        status.timeControlStatus === 'paused' || position == null || !Number.isFinite(position)) {
+      this.reset(); return false;
+    }
+    if (this.anchor === undefined || position < this.anchor || position - this.anchor >= .05 ||
+        now < this.sampledAt || now - this.sampledAt > 4000) {
+      this.anchor = position;
+      this.since = this.sampledAt = now;
+      this.repeats = 0;
+      return false;
+    }
+    if (now - this.sampledAt >= 200) {
+      this.sampledAt = now;
+      this.repeats++;
+    }
+    return this.repeats >= 3 && now - this.since >= 6000;
+  }
+}
+
+export function progressSaveInterval(background: boolean, playing: boolean) {
+  return background && playing ? 10000 : 5000;
+}

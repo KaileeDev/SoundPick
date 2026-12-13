@@ -14,13 +14,14 @@ module.exports = function patchAudioFocus(files, replace) {
     '      playable.isPaused = true\n      (playable as? BaseAudioPlayer)?.notifyInterruption()\n      return\n    }\n    playable.isPaused = false\n    playable.play()',
     1, 'delayed focus');
   base = replace(base, '  protected fun installPlayerListeners() {',
-    `  fun notifyInterruption() {
-    sendStatusUpdate(mapOf("soundPickInterrupted" to true, "playing" to false))
+    `  fun notifyInterruption(routeLost: Boolean = false) {
+    sendStatusUpdate(mapOf("soundPickInterrupted" to true, "soundPickRouteLost" to routeLost, "playing" to false))
   }
 
   protected fun installPlayerListeners() {`, 1, 'interruption signal');
   base = replace(base, '      override fun onIsPlayingChanged(isPlaying: Boolean) {',
     `      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        updateClockJob()
         if (!playWhenReady && (isPaused || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)) {
           notifyInterruption()
         } else if (ref.playbackState == Player.STATE_BUFFERING) {
@@ -29,10 +30,108 @@ module.exports = function patchAudioFocus(files, replace) {
       }
 
       override fun onIsPlayingChanged(isPlaying: Boolean) {`, 1, 'buffering intent');
-  // Keep the existing 500 ms native heartbeat during a stalled rebuffer.
-  // JS timers may be suspended while the audio service is in the background.
-  base = replace(base, '        if (playing) {',
-    '        if (playing || (ref.playWhenReady && ref.playbackState == Player.STATE_BUFFERING)) {', 1, 'buffering heartbeat');
+  // Stop scheduling callbacks entirely while paused. State changes still
+  // publish synchronously. Only steady background playback uses a slower clock.
+  if (!base.includes('private fun updateClockJob()')) {
+    const start = base.indexOf('  protected fun startUpdating() {');
+    const end = base.indexOf('  protected fun sendStatusUpdate(', start);
+    if (start < 0 || end < start || !base.slice(start, end).includes('delay(updateInterval.toLong())')) {
+      throw new Error('Review Expo Audio periodic updates');
+    }
+    base = base.slice(0, start) + `  private var economy = false
+
+  fun setClockEconomy(enabled: Boolean) {
+    if (economy == enabled) return
+    economy = enabled
+    if (!enabled && ref.isPlaying) sendStatusUpdate()
+    updateClockJob()
+  }
+
+  private fun needsClock() = ref.isPlaying ||
+    (ref.playWhenReady && ref.playbackState == Player.STATE_BUFFERING)
+
+  private fun updateClockJob() {
+    updateJob?.cancel()
+    updateJob = null
+    if (!needsClock()) return
+    updateJob = playerScope.launch {
+      while (needsClock()) {
+        val period = updateInterval.toLong().coerceAtLeast(1L)
+        delay(if (economy && ref.isPlaying) maxOf(period, 1500L) else period)
+        if (needsClock()) sendStatusUpdate()
+      }
+    }
+  }
+
+  protected fun startUpdating() {
+    sendStatusUpdate()
+    updateClockJob()
+  }
+
+` + base.slice(end);
+  }
+  base = replace(base, '        playing = isPlaying', '        playing = isPlaying\n        updateClockJob()', 1, 'playing clock');
+  base = replace(base, '        previousPlaybackState = playbackState',
+    '        previousPlaybackState = playbackState\n        updateClockJob()', 1, 'clock transitions');
+  moduleSource = replace(moduleSource, '      Function("pause") { player: AudioPlayer ->',
+    `      Function("setSoundPickEconomy") { player: AudioPlayer, enabled: Boolean ->
+        runOnMain { player.setClockEconomy(enabled) }
+      }
+
+      Function("pause") { player: AudioPlayer ->`, 1, 'background clock mode');
+  // Media3 handles noisy outputs during playback. A paused player waiting
+  // for focus or a still-resolving source has no active Media3 receiver.
+  moduleSource = replace(moduleSource, '  private val ringerModeReceiver = RingerModeReceiver {',
+    `  private fun stopForRouteLoss() {
+    players.values.forEach { player ->
+      player.isPaused = false
+      player.pause()
+      player.notifyInterruption(routeLost = true)
+    }
+    releaseAudioFocusIfUnused()
+  }
+
+  private val soundPickNoisyReceiver = object : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: android.content.Intent) {
+      if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) stopForRouteLoss()
+    }
+  }
+
+  private fun personalOutput(device: android.media.AudioDeviceInfo): Boolean {
+    if (!device.isSink) return false
+    return when (device.type) {
+      android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+      android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+      android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+      android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+      android.media.AudioDeviceInfo.TYPE_HEARING_AID,
+      android.media.AudioDeviceInfo.TYPE_BLE_HEADSET -> true
+      else -> false
+    }
+  }
+
+  private val soundPickDevices = object : android.media.AudioDeviceCallback() {
+    override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+      // Device inventory is not the active route. Use it only to revoke
+      // pending recovery, never to auto-play or interrupt another output.
+      if (players.values.none { it.isPaused } || removed.none { personalOutput(it) }) return
+      if (audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { personalOutput(it) }) {
+        stopForRouteLoss()
+      }
+    }
+  }
+
+  private val ringerModeReceiver = RingerModeReceiver {`, 1, 'audio route loss');
+  moduleSource = replace(moduleSource,
+    '      context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))',
+    `      context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
+      context.registerReceiver(soundPickNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+      audioManager.registerAudioDeviceCallback(soundPickDevices, android.os.Handler(android.os.Looper.getMainLooper()))`, 1, 'route listener');
+  moduleSource = replace(moduleSource, '      context.unregisterReceiver(ringerModeReceiver)',
+    `      context.unregisterReceiver(ringerModeReceiver)
+      context.unregisterReceiver(soundPickNoisyReceiver)
+      audioManager.unregisterAudioDeviceCallback(soundPickDevices)`, 1, 'route cleanup');
   player = replace(player, '    val playingStatus = if (isBuffering) {\n      intendedPlayingState',
     '    val playingStatus = if (isBuffering) {\n      ref.playWhenReady', 1, 'actual play intent');
   controls = replace(controls, '        ACTION_PAUSE -> currentPlayer.pause()',

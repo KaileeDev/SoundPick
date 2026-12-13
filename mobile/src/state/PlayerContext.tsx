@@ -10,7 +10,7 @@ import { nextIndex, Track } from '../lib/model';
 import { PlaybackStorage } from '../lib/playback-storage';
 import { resolveAudio } from '../lib/files';
 import { storedAudio } from '../lib/audio-files';
-import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayMode, previousPlayed, pushPlayHistory, RemotePlayback, waitForPlayback, waitingForAudio } from '../lib/playback';
+import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, PlayMode, previousPlayed, pushPlayHistory, RemotePlayback, waitForPlayback, waitingForAudio } from '../lib/playback';
 import { automaticPlaybackPlatforms } from '../lib/preferred-playback';
 import { platformNames } from '../lib/sources';
 import { safeSourceMessage } from '../lib/source-diagnostics';
@@ -64,6 +64,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   const [mode, setMode] = useState<PlayMode>('order'), [volume, setVolumeState] = useState(.75);
   const [loading, setLoading] = useState(false), [phase, setPhase] = useState(''), [error, setError] = useState(''), [ready, setReady] = useState(false);
   const [buffering, setBuffering] = useState(false);
+  const clock = useRef(new PlayingClock());
   const stallMonitor = useRef(new PlaybackStallMonitor());
   const [loadedTrackId, setLoadedTrackId] = useState('');
   const [overlay, setOverlay] = useState<Player['overlay']>(null), [streamInfo, setStreamInfo] = useState<Player['streamInfo']>(null);
@@ -83,6 +84,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     return () => clearTimeout(timeout);
   }, [seekWarning]);
   const seekEngine = useCallback(async (seconds: number) => {
+    clock.current.reset();
     const revision = seekRevision.current;
     await player.seekTo(seconds, 0, 0);
     if (revision !== seekRevision.current || !mounted.current) return;
@@ -173,11 +175,26 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       setReady(true);
     }, () => { if (mounted.current) { setReady(true); dependencies.current.library.setNotice('上次播放状态无法读取，音乐库未受影响。'); } });
   }, [library.ready, setNextTrackId]);
+  const cancel = useCallback(() => {
+    wantsPlayback.current = false;
+    clock.current.reset(); stallMonitor.current.reset(); setBuffering(false);
+    attempt.current?.abort(); dependencies.current.sources.cancelResolve(); player.pause();
+    const s = latest.current;
+    const position = loadedId.current === s.current.id ? player.currentTime : s.resumePosition;
+    latest.current = { ...s, loading: false, resumePosition: position };
+    setResumePosition(position);
+    setLoading(false); setPhase(''); save();
+  }, [player, save]);
   useEffect(() => {
     mounted.current = true;
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => dependencies.current.library.setNotice('后台播放初始化失败，前台播放仍可尝试。'));
     const subscription = AppState.addEventListener('change', state => { if (state !== 'active') save(); });
     const audioEvents = player.addListener('playbackStatusUpdate', next => {
+      // Route loss also applies while the next URL or native item is still
+      // loading, before loadedId is set. Never let that work start on speaker.
+      if ('soundPickRouteLost' in next && next.soundPickRouteLost === true) {
+        if (latest.current.loading) { cancel(); return; }
+      }
       eventError.current = next.error;
       // Playback can be resumed from a headset or the system media session.
       const s = latest.current;
@@ -186,7 +203,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
         // Native focus owns any permitted resume. A startup timeout must never
         // request focus a second time, change provider or play over a call.
         wantsPlayback.current = false;
-        stallMonitor.current.reset(); setBuffering(false);
+        clock.current.reset(); stallMonitor.current.reset(); setBuffering(false);
         if (s.loading) {
           attempt.current?.abort();
           latest.current.loading = false;
@@ -216,21 +233,24 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
         if (objectURL.current && Platform.OS === 'web') URL.revokeObjectURL(objectURL.current);
       });
     };
-  }, [save, player]);
+  }, [save, player, cancel]);
   useEffect(() => { save(); }, [current.id, queue, mode, playOnce, volume, ready, historyIds, nextTrackId, status.playing, resumePosition, error, save]);
-  useEffect(() => { if (Date.now() - lastSaved.current >= 5000) save(); }, [status.currentTime, save]);
+  useEffect(() => {
+    const background = Platform.OS !== 'web' && AppState.currentState === 'background';
+    if (Date.now() - lastSaved.current >= progressSaveInterval(background, status.playing)) save();
+  }, [status.currentTime, status.playing, save]);
 
-  const cancel = useCallback(() => {
-    wantsPlayback.current = false;
-    stallMonitor.current.reset(); setBuffering(false);
-    attempt.current?.abort(); dependencies.current.sources.cancelResolve(); player.pause();
-    const s = latest.current;
-    const position = loadedId.current === s.current.id ? player.currentTime : s.resumePosition;
-    latest.current = { ...s, loading: false, resumePosition: position };
-    setResumePosition(position);
-    setLoading(false); setPhase(''); save();
-  }, [player, save]);
   const { sleep, setSleep: scheduleSleep, expire } = useSleepTimer(cancel, library.setNotice);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const native = player as typeof player & { setSoundPickEconomy?: (enabled: boolean) => void };
+    const adjust = (state: string) => {
+      native.setSoundPickEconomy?.(state === 'background' && !loading && !segment && !sleep);
+    };
+    adjust(AppState.currentState ?? 'active');
+    const change = AppState.addEventListener('change', adjust);
+    return () => change.remove();
+  }, [player, loading, segment, sleep]);
 
   const start = useCallback(async (track: Track, tracks?: Track[], position = 0, history?: string[], retryCount = 0) => {
     if (!latest.current.ready) return;
@@ -251,7 +271,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     wantsPlayback.current = true;
     const live = () => mounted.current && attempt.current === controller && !controller.signal.aborted;
     loadedId.current = ''; setLoadedTrackId(''); setStreamInfo(null); proof.current = null; handledError.current = ''; autoRetries.current = retryCount;
-    stallMonitor.current.reset(); setBuffering(false);
+    clock.current.reset(); stallMonitor.current.reset(); setBuffering(false);
     seekRevision.current++;
     if (track.id !== before.current.id) stopSegment();
     if (priorityNextId.current === track.id || !targetQueue.some(t => t.id === priorityNextId.current)) setNextTrackId(null);
@@ -415,7 +435,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     if (loadedId.current !== s.current.id || s.error) { retry(); return; }
     if (player.playing || (wantsPlayback.current && waitingForAudio(player.currentStatus))) {
       wantsPlayback.current = false;
-      stallMonitor.current.reset(); setBuffering(false);
+      clock.current.reset(); stallMonitor.current.reset(); setBuffering(false);
       player.pause(); save();
     }
     else {
@@ -539,6 +559,27 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       if (proof.current) dependencies.current.sources.reportCheck(proof.current.sourceId, 'playback', false, message, played.platform);
     }
   }, [start, player, expire]);
+  const inspectClock = useCallback((sample: Parameters<PlayingClock['frozen']>[0]) => {
+    const s = latest.current;
+    if (!wantsPlayback.current || s.loading || s.error || loadedId.current !== s.current.id) {
+      clock.current.reset();
+      return;
+    }
+    if (!clock.current.frozen(sample, performance.now())) return;
+    // Queued native events may describe an earlier track or a delayed tick.
+    // Confirm the *live* clock and intent immediately before restarting.
+    const live = player.currentStatus;
+    clock.current.reset();
+    if (player.playing && live.playing && live.isLoaded && !live.isBuffering && !live.didJustFinish &&
+        !live.error && Math.abs(live.currentTime - (sample.currentTime ?? -1)) < .05) {
+      handleInterruption('播放进度停滞，请重试或切换音源。');
+    }
+  }, [player, handleInterruption]);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const listener = player.addListener('playbackStatusUpdate', inspectClock);
+    return () => listener.remove();
+  }, [player, inspectClock]);
   useEffect(() => {
     if (status.error) handleInterruption('音频播放中断，请重试或切换音源。');
   }, [status.error, handleInterruption]);
@@ -552,6 +593,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     const inspect = () => {
       const s = latest.current;
       const observed = player.currentStatus;
+      if (Platform.OS === 'web') inspectClock(observed);
       const sample = Platform.OS === 'web' ? { ...observed, playing: player.playing, isBuffering: !observed.playing } : observed;
       const result = stallMonitor.current.sample(sample, wantsPlayback.current && !s.loading && !s.error && loadedId.current === s.current.id, Date.now());
       setBuffering(result.buffering);
@@ -564,7 +606,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       if (AppState.currentState !== 'active' && waitingForAudio(event)) inspect();
     });
     return () => { updates?.remove(); listener.remove(); clearInterval(timer); };
-  }, [player, enginePlaying, waiting, loading, error, loadedTrackId, current.id, handleInterruption]);
+  }, [player, enginePlaying, waiting, loading, error, loadedTrackId, current.id, handleInterruption, inspectClock]);
   useEffect(() => {
     const p = proof.current;
     if (!p || p.verified || !enginePlaying) return;

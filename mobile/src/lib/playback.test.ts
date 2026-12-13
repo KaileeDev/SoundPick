@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, previousPlayed, pushPlayHistory, waitForPlayback } from './playback';
+import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, previousPlayed, pushPlayHistory, waitForPlayback } from './playback';
 import { Track } from './model';
 const tracks: Track[] = ['a', 'b', 'c'].map(id => ({ id, title: id, artist: '', album: '', duration: 48, source: 'demo', cover: 'coast' }));
 test('playback restoration preserves queue/order/progress and discards missing tracks and corrupt state', () => {
@@ -126,4 +126,35 @@ test('iOS buffering while paused cannot cause a timeout, genuine waiting can rec
   monitor.sample(waiting, true, 10000);
   assert.equal(monitor.sample(waiting, true, 18000).timedOut, true);
   assert.equal(monitor.sample(waiting, false, 19000).buffering, false);
+});
+
+test('a ready decoder reporting playback must actually advance before the clock deadline', () => {
+  const clock = new PlayingClock();
+  const ready = { currentTime: 39.646, isLoaded: true, playing: true };
+  for (const time of [0, 1500, 3000, 4500, 5999]) assert.equal(clock.frozen(ready, time), false);
+  assert.equal(clock.frozen(ready, 6000), true);
+  assert.equal(clock.frozen({ ...ready, currentTime: 39.72 }, 6001), false);
+  for (let i = 1; i <= 1000; i++) {
+    assert.equal(clock.frozen({ ...ready, currentTime: 39.72 + i * .06 }, 6001 + i * 1500), false);
+  }
+});
+
+test('suspended JS, seeks, manual pause, focus loss and buffering never count as a frozen decoder', () => {
+  const ready = { currentTime: 17, isLoaded: true, playing: true };
+  for (const interruption of [{ playing: false }, { isLoaded: false }, { isBuffering: true },
+    { timeControlStatus: 'paused' }, { error: 'failed' }, { currentTime: 15 }, { currentTime: NaN }]) {
+    const clock = new PlayingClock();
+    for (const at of [0, 2000, 4000]) assert.equal(clock.frozen(ready, at), false);
+    assert.equal(clock.frozen({ ...ready, ...interruption }, 6000), false);
+    assert.equal(clock.frozen(ready, 7000), false);
+    assert.equal(clock.frozen(ready, 60000), false);
+    assert.equal(clock.frozen(ready, 60001), false);
+    assert.equal(clock.frozen(ready, 42), false);
+  }
+});
+
+test('only active background playback reduces the periodic persistence rate', () => {
+  assert.equal(progressSaveInterval(false, true), 5000);
+  assert.equal(progressSaveInterval(true, true), 10000);
+  assert.equal(progressSaveInterval(true, false), 5000);
 });

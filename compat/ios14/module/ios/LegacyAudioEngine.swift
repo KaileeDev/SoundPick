@@ -13,6 +13,7 @@ final class LegacyAudioEngine: NSObject {
     var generation = 0
     var volume: Float = 1
     let interruption = SoundPickInterruption()
+    let clock = SoundPickClock()
     var wantsPlayback = false
     var didJustFinish = false
     var error: String?
@@ -74,8 +75,9 @@ final class LegacyAudioEngine: NSObject {
     })
     sessionObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
       guard let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue,
-        AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-      self?.pauseAll()
+        AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+        SoundPickInterruption.lostPrivateOutput() else { return }
+      self?.pauseAll(routeLost: true)
     })
     sessionObservers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self = self else { return }
@@ -195,12 +197,16 @@ final class LegacyAudioEngine: NSObject {
     }
   }
 
-  private func pauseAll() {
+  func setEconomy(id: String, enabled: Bool) {
+    onMain { [weak self] in self?.players[id]?.clock.economy = enabled }
+  }
+
+  private func pauseAll(routeLost: Bool = false) {
     for state in players.values {
       state.interruption.cancel()
       state.wantsPlayback = false
       state.player.pause()
-      emit(state, interrupted: true)
+      emit(state, interrupted: true, routeLost: routeLost)
     }
   }
 
@@ -282,7 +288,10 @@ final class LegacyAudioEngine: NSObject {
       player.observe(\.timeControlStatus, options: [.new]) { _, _ in update() },
       player.observe(\.status, options: [.new]) { _, _ in update() },
     ]
-    state.timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: state.interval, preferredTimescale: 1000), queue: .main) { _ in update() }
+    state.timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: state.interval, preferredTimescale: 1000), queue: .main) { [weak state] time in
+      guard let state = state, state.clock.shouldPublish(time.seconds, playing: state.player.timeControlStatus == .playing) else { return }
+      update()
+    }
     state.notifications.append(NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self, weak state, weak item] _ in
       guard let self = self, let state = state, let item = item, self.players[state.id] === state,
         state.generation == generation, state.player.currentItem === item else { return }
@@ -304,7 +313,7 @@ final class LegacyAudioEngine: NSObject {
 
   private func finite(_ value: Double) -> Double { value.isFinite ? max(0, value) : 0 }
 
-  private func emit(_ state: Playback, interrupted: Bool = false) {
+  private func emit(_ state: Playback, interrupted: Bool = false, routeLost: Bool = false) {
     if state.error != nil { state.interruption.cancel() }
     let item = state.player.currentItem
     let loaded = item?.status == .readyToPlay && state.error == nil
@@ -317,7 +326,7 @@ final class LegacyAudioEngine: NSObject {
     @unknown default: control = state.wantsPlayback ? "waitingToPlayAtSpecifiedRate" : "paused"
     }
     send([
-      "timeControlStatus": control, "soundPickInterrupted": interrupted,
+      "timeControlStatus": control, "soundPickInterrupted": interrupted, "soundPickRouteLost": routeLost,
       "id": state.id, "generation": state.generation,
       "currentTime": finite(state.player.currentTime().seconds), "duration": finite(item?.duration.seconds ?? 0),
       "isLoaded": loaded, "playing": playing, "didJustFinish": state.didJustFinish,

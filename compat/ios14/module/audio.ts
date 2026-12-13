@@ -9,6 +9,7 @@ type NativeAudio = {
   audioReplace(id: string, uri: string, generation: number): NativeResult;
   audioPlay(id: string): NativeResult;
   audioPause(id: string): NativeResult;
+  audioEconomy(id: string, enabled: boolean): NativeResult;
   audioVolume(id: string, volume: number): NativeResult;
   audioLockScreen(id: string, active: boolean, metadata: Record<string, string>): NativeResult;
   audioDispose(id: string): NativeResult;
@@ -33,6 +34,7 @@ export type AudioStatus = Readonly<{
   playing: boolean;
   didJustFinish: boolean;
   soundPickInterrupted?: boolean;
+  soundPickRouteLost?: boolean;
   isBuffering: boolean;
   timeControlStatus: 'playing' | 'paused' | 'waitingToPlayAtSpecifiedRate';
   error: string | null;
@@ -78,7 +80,7 @@ export class LegacyAudioPlayer {
         id: this.id, generation: this.generation,
         currentTime: finiteTime(event.currentTime), duration: finiteTime(event.duration),
         isLoaded: event.isLoaded === true, playing: event.playing === true,
-        soundPickInterrupted: event.soundPickInterrupted === true,
+        soundPickInterrupted: event.soundPickInterrupted === true, soundPickRouteLost: event.soundPickRouteLost === true,
         didJustFinish: event.didJustFinish === true, isBuffering: event.isBuffering === true,
         timeControlStatus: event.timeControlStatus ?? (event.playing ? 'playing' :
           event.isBuffering ? 'waitingToPlayAtSpecifiedRate' : 'paused'),
@@ -93,6 +95,7 @@ export class LegacyAudioPlayer {
     const previous = this.snapshot;
     if (previous.generation === next.generation && previous.currentTime === next.currentTime &&
       previous.duration === next.duration && previous.isLoaded === next.isLoaded && previous.playing === next.playing &&
+      !next.soundPickRouteLost && !!previous.soundPickRouteLost === !!next.soundPickRouteLost &&
       !!previous.soundPickInterrupted === !!next.soundPickInterrupted && previous.didJustFinish === next.didJustFinish && previous.isBuffering === next.isBuffering &&
       previous.timeControlStatus === next.timeControlStatus && previous.error === next.error) return;
     this.snapshot = Object.freeze(next);
@@ -155,15 +158,19 @@ export class LegacyAudioPlayer {
     }
   }
 
+  setSoundPickEconomy(enabled: boolean) {
+    if (this.mounted) this.invoke(() => native.audioEconomy(this.id, enabled));
+  }
+
   play() {
     if (!this.mounted) return;
-    this.publish({ ...this.snapshot, didJustFinish: false });
+    this.publish({ ...this.snapshot, didJustFinish: false, soundPickInterrupted: false, soundPickRouteLost: false });
     this.invoke(() => native.audioPlay(this.id));
   }
 
   pause() {
     if (!this.mounted) return;
-    this.publish({ ...this.snapshot, playing: false, isBuffering: false, timeControlStatus: 'paused' });
+    this.publish({ ...this.snapshot, playing: false, isBuffering: false, timeControlStatus: 'paused', soundPickInterrupted: false, soundPickRouteLost: false });
     this.invoke(() => native.audioPause(this.id));
   }
 

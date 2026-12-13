@@ -252,3 +252,50 @@ test('the cover stays put through buffering, failure and recovery on a small scr
   expect(await art.boundingBox()).toEqual(waiting);
   await expect.poll(() => page.evaluate(() => (window as any).__switchAudios.at(-1).currentTime)).toBeGreaterThan(.5);
 });
+
+test('a ready but frozen clock recovers the same song once, then keeps progress on failure', async ({ page }) => {
+  const body = await (await import('node:fs/promises')).readFile(audio);
+  await page.route('https://audio.example.test/fast.wav', route => {
+    const start = Number(route.request().headers().range?.match(/bytes=(\d+)/)?.[1] || 0);
+    return route.fulfill({ status: 206, body: body.subarray(start), contentType: 'audio/wav',
+      headers: { 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + start + '-' + (body.length - 1) + '/' + body.length } });
+  });
+  await page.goto('/library?filter=tracks');
+  await page.getByRole('button', { name: '播放 切歌 1 fast', exact: true }).click();
+  const bar = page.getByTestId('player-bar');
+  const position = () => page.evaluate(() => (window as any).__switchAudios.at(-1).currentTime as number);
+  const freeze = (at: number) => page.evaluate(value => {
+    const players = (window as any).__switchAudios as HTMLAudioElement[];
+    const current = players.at(-1)!;
+    if (current.paused || current.readyState <= 2) throw new Error('Must freeze a ready, playing decoder');
+    Object.defineProperty(current, 'currentTime', { configurable: true, value });
+    current.dispatchEvent(new Event('timeupdate'));
+    return players.length;
+  }, at);
+  await expect.poll(position).toBeGreaterThan(.4);
+  const count = await freeze(24);
+  await expect.poll(() => page.evaluate(() => (window as any).__switchAudios.length), { timeout: 12000 }).toBe(count + 1);
+  await expect.poll(position).toBeGreaterThan(24.1);
+  expect(await freeze(25)).toBe(count + 1);
+  await expect(bar.getByRole('button', { name: '查看播放错误', exact: true })).toBeVisible({ timeout: 12000 });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('yinxinle.player.v1')!).position)).toBe(25);
+  expect(await page.evaluate(() => (window as any).__switchAudios.length)).toBe(count + 1);
+  await expect(bar.getByRole('button', { name: '打开播放器，切歌 1 fast', exact: true })).toBeVisible();
+});
+
+test('pausing during a ready clock stall cancels automatic recovery', async ({ page }) => {
+  await page.route('https://audio.example.test/fast.wav', route => route.fulfill({ path: audio, contentType: 'audio/wav' }));
+  await page.goto('/library?filter=tracks');
+  await page.getByRole('button', { name: '播放 切歌 1 fast', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__switchAudios.at(-1).currentTime)).toBeGreaterThan(.3);
+  const count = await page.evaluate(() => {
+    const audios = (window as any).__switchAudios as HTMLAudioElement[];
+    Object.defineProperty(audios.at(-1)!, 'currentTime', { configurable: true, value: 12 });
+    return audios.length;
+  });
+  await page.waitForTimeout(1000);
+  await page.getByTestId('player-bar').getByRole('button', { name: '暂停播放', exact: true }).click();
+  await page.waitForTimeout(6200);
+  expect(await page.evaluate(() => (window as any).__switchAudios.length)).toBe(count);
+  expect(await page.evaluate(() => (window as any).__switchAudios.every((a: HTMLAudioElement) => a.paused))).toBe(true);
+});

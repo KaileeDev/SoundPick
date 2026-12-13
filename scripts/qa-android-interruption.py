@@ -173,7 +173,13 @@ def run(serial, calls, minutes, order, focus, calls_from_sleep=False):
     if focus:
         # Use a silent test activity instead of Telecom so global pause is delivered.
         helper = 'app.soundpick.qa.focus'
+        def has_window(package):
+            return any('mCurrentFocus=' in line and package + '/' in line
+                       for line in shell('dumpsys', 'window').splitlines())
+
         require(shell('pm', 'path', helper).startswith('package:'), 'Run via qa-android-focus.sh')
+        require(not read_power()[0] and has_window(PACKAGE),
+                'Unlock the emulator and bring SoundPick to the foreground before testing focus')
         for mode in ('transient', 'pause', 'permanent'):
             if media()[1] == 'PAUSED':
                 dispatch('play')
@@ -186,7 +192,9 @@ def run(serial, calls, minutes, order, focus, calls_from_sleep=False):
                 if mode == 'pause':
                     dispatch('pause')
                 time.sleep(2)
-                require(media() == paused, 'Playback advanced while another app held focus')
+                require(has_window(helper), 'Test activity lost its window before the focus check')
+                current = media()
+                require(current == paused, f'Playback changed while another app held focus: {paused} -> {current}')
             finally:
                 shell('am', 'force-stop', helper)
             if mode == 'transient':

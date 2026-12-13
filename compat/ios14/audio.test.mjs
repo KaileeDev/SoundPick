@@ -9,7 +9,7 @@ const { outputFiles } = await build({
 });
 const calls = [], listeners = new Set(), assets = new Map(), seeks = [];
 const native = { __expo_module_name__: 'YinxinleLegacy' };
-for (const name of ['audioCreate', 'audioReplace', 'audioPlay', 'audioPause', 'audioVolume', 'audioLockScreen', 'audioDispose', 'setAudioMode']) {
+for (const name of ['audioCreate', 'audioReplace', 'audioPlay', 'audioPause', 'audioEconomy', 'audioVolume', 'audioLockScreen', 'audioDispose', 'setAudioMode']) {
   native[name] = (...args) => { calls.push([name, ...args]); };
 }
 native.audioSeek = (...args) => { calls.push(['audioSeek', ...args]); return new Promise(resolve => seeks.push(resolve)); };
@@ -40,6 +40,22 @@ await test('id and generation isolate replaced streams', async () => {
   player.replace('https://a.example/a.mp3'); const generation = player.currentStatus.generation;
   emit(player, { id: 'other', playing: true }); emit(player, { generation: generation - 1, playing: true }); assert.equal(player.isLoaded, false);
   emit(player, { currentTime: 12, playing: true }); assert.equal(player.currentTime, 12); assert.equal(player.playing, true);
+});
+await test('route loss reaches pending work and cannot stick to a later play request', async () => {
+  player.setSoundPickEconomy(true);
+  assert.deepEqual(calls.at(-1), ['audioEconomy', player.id, true]);
+  emit(player, { soundPickInterrupted: true, soundPickRouteLost: true });
+  assert.equal(player.currentStatus.soundPickRouteLost, true);
+  const before = player.currentStatus;
+  emit(player, { soundPickInterrupted: true, soundPickRouteLost: true });
+  assert.notEqual(player.currentStatus, before);
+  player.play();
+  assert.equal(player.currentStatus.soundPickRouteLost, false);
+  assert.equal(player.currentStatus.soundPickInterrupted, false);
+  emit(player, { soundPickInterrupted: true, soundPickRouteLost: true, generation: before.generation - 1 });
+  assert.equal(player.currentStatus.soundPickRouteLost, false);
+  player.setSoundPickEconomy(false);
+  player.pause();
 });
 await test('late Asset downloads cannot replace the new song', async () => {
   let releaseA, releaseB;

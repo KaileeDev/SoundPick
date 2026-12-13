@@ -39,3 +39,39 @@ final class SoundPickInterruption {
     if allowed { resume() }
   }
 }
+
+/// The periodic observer only updates progress. State changes and end-of-item
+/// notifications take separate paths and must always be delivered immediately.
+final class SoundPickClock {
+  private var last: Double?
+  var economy = false { didSet { last = nil } }
+
+  func shouldPublish(_ seconds: Double, playing: Bool) -> Bool {
+    guard economy, playing, seconds.isFinite else { last = nil; return true }
+    if let last, seconds > last, seconds - last < 1.45 { return false }
+    last = seconds
+    return true
+  }
+}
+
+extension SoundPickInterruption {
+  static func shouldStopOnRemoval(outputs: [String], privatePorts: Set<String>) -> Bool {
+    outputs.isEmpty || !outputs.allSatisfy { privatePorts.contains($0) }
+  }
+}
+
+#if os(iOS)
+import AVFoundation
+
+extension SoundPickInterruption {
+  // Only keep the current intent for a verified headphone-to-headphone change.
+  // Adding a new device never calls play(). Unknown or mixed routes fail closed.
+  static func lostPrivateOutput() -> Bool {
+    let ports: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+    return shouldStopOnRemoval(
+      outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue },
+      privatePorts: Set(ports.map { $0.rawValue })
+    )
+  }
+}
+#endif

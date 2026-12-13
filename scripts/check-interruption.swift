@@ -3,6 +3,21 @@ import Foundation
 
 @main struct InterruptionTests {
   static func main() {
+    let allowedPorts: Set<String> = ["wired", "bt"]
+    for outputs in [["wired"], ["bt"], ["wired", "bt"]] {
+      precondition(!SoundPickInterruption.shouldStopOnRemoval(outputs: outputs, privatePorts: allowedPorts))
+    }
+    for outputs in [[], ["speaker"], ["other"], ["bt", "speaker"]] {
+      precondition(SoundPickInterruption.shouldStopOnRemoval(outputs: outputs, privatePorts: allowedPorts))
+    }
+    let clock = SoundPickClock()
+    let ticks = (0..<120).map { Double($0) * 0.5 }
+    precondition(ticks.filter { clock.shouldPublish($0, playing: true) }.count == 120)
+    clock.economy = true
+    precondition(ticks.filter { clock.shouldPublish($0, playing: true) }.count == 40)
+    precondition(clock.shouldPublish(3, playing: true))
+    precondition(clock.shouldPublish(3, playing: false))
+    print("PASS output selection and 120 foreground / 40 background updates in 60 simulated seconds")
     let state = SoundPickInterruption()
     var count = 0
     func resume() { count += 1 }
