@@ -93,3 +93,28 @@ xcodebuild -project YinxinleQA.xcodeproj -scheme YinxinleQA \
 脚本新建一次性模拟器，在全新安装的存储目录创建测试队列。音频使用项目内置的 morning.wav。服务只绑定本机回环地址，临时证书只装在新建的模拟器中，结束时清理专用设备和临时文件。不会访问日常使用的模拟器数据或改动主机信任设置。
 
 先从 33 秒播放「海风来信」，在后台等待曲终。第二首的较大分段请求延迟 4 秒后才开始传输，返回应用后检查走时。再点下一首，此次较大分段请求延迟 8 秒。加载期间继续切歌，等待迟到响应后确认最后选择的内置曲目仍在播放。确保两个延迟地址确实收到请求。
+
+## 0.6.3 同一离线弹窗旋转
+
+使用兼容工程的 **模拟器 Release** 包，XcodeGen 和 Xcode。原 0.5.0 综合用例仍保留在 Tests/ReleaseTests.swift。从底栏「音乐库」进入「查看全部歌曲」，再打开「本机文件」。当前「我的音乐库」是页面标题。新的独立场景只打开一次离线管理，在竖屏、两侧横屏、回到竖屏时分别刷新并双向切换，检查可点击范围、标签高度、列表切换与空状态。截图附在 xcresult 中。另有 testImportAfterClosingPanel 验证弹窗关闭后能打开和取消文件选择器。
+
+已通过 `scripts/build-ios14.sh` 准备的兼容工程可复用依赖。将下方的 `legacy` 指向日志中的 Compatibility build directory，保留该目录直到回归结束。只传入本次构建生成的模拟器应用。实体设备用的 IPA 无法用于此回归。
+
+```sh
+legacy=$(cd /tmp/your-legacy-workspace && pwd -P) || exit 1
+work=$(mktemp -d /tmp/soundpick-offline.XXXXXX)
+(
+  cd "$legacy/ios" || exit 1
+  xcodebuild -workspace app.xcworkspace -scheme app -configuration Release \
+    -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$work/derived" -jobs 4 CODE_SIGNING_ALLOWED=NO \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES IPHONEOS_DEPLOYMENT_TARGET=14.0 \
+    ENTRY_FILE="$legacy/index.ts" __DIAGNOSE_INVALID_DEPLOYMENT_TARGET_AS_ERROR=NO \
+    'OTHER_CPLUSPLUSFLAGS=$(inherited) -Wno-error=#warnings' build
+)
+app="$work/derived/Build/Products/Release-iphonesimulator/app.app"
+bash scripts/ios-ui-qa/check-offline-rotation.sh "$app" "$work/phone.xcresult" phone
+bash scripts/ios-ui-qa/check-offline-rotation.sh "$app" "$work/tablet.xcresult" tablet-large
+```
+
+每次只使用脚本本轮创建的空白模拟器，结束后清理该设备。默认使用 iOS 27.0，可用 `SOUNDPICK_QA_RUNTIME` 指定已安装的运行时标识。平板模式设置系统辅助功能最大字号，测试只反映模拟器上实际呈现的布局，未覆盖 VoiceOver 朗读与实体机触控。

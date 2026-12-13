@@ -50,6 +50,19 @@ async function patch(file, before, after) {
 await patch('src/lib/update-download.ts', "'expo-file-system/legacy'", "'expo-file-system/build/FileSystem'");
 await patch('src/app/_layout.tsx', "import { router, ThemeProvider as RouterThemeProvider, DefaultTheme } from 'expo-router';", "import { router } from 'expo-router';\nimport { ThemeProvider as RouterThemeProvider, DefaultTheme } from '@react-navigation/native';");
 await patch('src/app/_layout.tsx', 'tabBar={props =>', 'tabBar={(props: BottomTabBarProps) =>');
+// On RN 0.74 the offline tabs can lose onPress after an in-place rotation.
+// Keep the modal and list mounted across rotation. Use native tap recognition
+// only for these tabs, with equal-width containers and the same accessibility props.
+const offlineManager = 'src/components/OfflineManager.tsx';
+await patch(offlineManager, "import { ActivityIndicator, FlatList, Modal, Platform, Pressable, View } from 'react-native';",
+  "import { ActivityIndicator, FlatList, Modal, Platform, View } from 'react-native';\nimport { TouchableOpacity } from 'react-native-gesture-handler';");
+await patch(offlineManager, '<Pressable key={item.id} accessibilityRole="tab"',
+  '<TouchableOpacity key={item.id} containerStyle={{ flex: 1, minHeight: 48 }} accessibilityRole="tab"');
+// The touchable has an outer button and an inner content view. Only the
+// outer button divides row width. Leave the inner height intrinsic for large text.
+await patch(offlineManager, 'onPress={() => offline.show(item.id)} style={{ flex: 1, minHeight: 48,',
+  'onPress={() => offline.show(item.id)} style={{ minHeight: 48,');
+await patch(offlineManager, '{item.title}</Label></Pressable>', '{item.title}</Label></TouchableOpacity>');
 await patch('src/lib/audio-files.ts', 'Uint8Array<ArrayBuffer>', 'Uint8Array');
 {
  const p = path.join(target, 'src/lib/source-http.ts');
