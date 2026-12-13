@@ -132,6 +132,7 @@ export function PlayerArtwork({ cover, title, size, height = size }: { cover: st
   const next = useNextArtwork(cover);
   const visibleHeight = height / size * 100;
   const svg = { width: size, height, viewBox: `0 0 100 ${visibleHeight}` };
+  // White gradients give the same opacity for alpha and luminance masks on both SVG versions.
   const fades = <Defs>
     <SvgGradient id="art-bottom" x1="0%" y1="0%" x2="0%" y2="100%">
       <Stop offset={0} stopColor="white" stopOpacity={0} />
@@ -144,8 +145,8 @@ export function PlayerArtwork({ cover, title, size, height = size }: { cover: st
       <Stop offset={0.77} stopColor="white" />
       <Stop offset={1} stopColor="white" stopOpacity={0} />
     </SvgGradient>
-    <Mask id="art-bottom-mask" maskType="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height={visibleHeight}><Rect width="100" height={visibleHeight} fill="url(#art-bottom)" /></Mask>
-    {Platform.OS === 'web' && <Mask id="art-right-mask" maskType="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><Rect width="100" height="100" fill="url(#art-right)" /></Mask>}
+    <Mask id="art-bottom-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height={visibleHeight}><Rect width="100" height={visibleHeight} fill="url(#art-bottom)" /></Mask>
+    {Platform.OS === 'web' && <Mask id="art-right-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><Rect width="100" height="100" fill="url(#art-right)" /></Mask>}
   </Defs>;
   return <View accessible accessibilityLabel={`${title} 封面`} testID="player-masked-artwork" style={{ width: size, height }}>
     {Platform.OS === 'web' ? <Svg {...svg}>

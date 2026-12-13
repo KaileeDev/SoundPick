@@ -193,7 +193,7 @@ final class LegacyAudioEngine: NSObject {
     }
   }
 
-  func seek(id: String, seconds: Double, completion: @escaping (Bool) -> Void) {
+  func seek(id: String, seconds: Double, beforeMs: Double = 0, afterMs: Double = 0, completion: @escaping (Bool) -> Void) {
     onMain { [weak self] in
       guard let self = self, seconds.isFinite, let state = self.players[id],
         let item = state.player.currentItem, item.status == .readyToPlay else { completion(false); return }
@@ -203,7 +203,9 @@ final class LegacyAudioEngine: NSObject {
       let duration = self.finite(item.duration.seconds)
       let target = duration > 0 ? min(duration, max(0, seconds)) : max(0, seconds)
       state.didJustFinish = false
-      state.player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak state, weak item] finished in
+      let before = CMTime(seconds: self.finite(beforeMs) / 1000, preferredTimescale: 1000)
+      let after = CMTime(seconds: self.finite(afterMs) / 1000, preferredTimescale: 1000)
+      state.player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: before, toleranceAfter: after) { [weak self, weak state, weak item] finished in
         guard let self = self else { completion(false); return }
         self.onMain {
           guard let state = state, let item = item, self.players[id] === state,
@@ -286,7 +288,15 @@ final class LegacyAudioEngine: NSObject {
     let item = state.player.currentItem
     let loaded = item?.status == .readyToPlay && state.error == nil
     let playing = loaded && state.player.timeControlStatus == .playing && !state.didJustFinish
+    let control: String
+    switch state.player.timeControlStatus {
+    case .waitingToPlayAtSpecifiedRate: control = "waitingToPlayAtSpecifiedRate"
+    case .playing: control = "playing"
+    case .paused: control = "paused"
+    @unknown default: control = state.wantsPlayback ? "waitingToPlayAtSpecifiedRate" : "paused"
+    }
     send([
+      "timeControlStatus": control,
       "id": state.id, "generation": state.generation,
       "currentTime": finite(state.player.currentTime().seconds), "duration": finite(item?.duration.seconds ?? 0),
       "isLoaded": loaded, "playing": playing, "didJustFinish": state.didJustFinish,

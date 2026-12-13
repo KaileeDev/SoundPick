@@ -7,6 +7,7 @@ task_build=$(node "$task_root/scripts/prepare-ios14.mjs")
 echo "Compatibility build directory: $task_build"
 cd "$task_build"
 npm ci
+npm run typecheck
 npx expo install --check
 npx expo prebuild --no-install --platform ios
 cd ios

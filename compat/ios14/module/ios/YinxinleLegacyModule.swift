@@ -23,6 +23,9 @@ public final class YinxinleLegacyModule: Module {
       let size = exists ? (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0 : 0
       return ["exists": exists, "size": size, "directory": directory.boolValue]
     }
+    AsyncFunction("fileSHA256") { (value: String) -> String in
+      try LegacyFileDigest.sha256(self.fileURL(value))
+    }
     Function("readText") { (value: String) -> String in try String(contentsOf: self.fileURL(value), encoding: .utf8) }
     Function("readBase64") { (value: String) -> String in try Data(contentsOf: self.fileURL(value)).base64EncodedString() }
     Function("writeText") { (value: String, text: String) in
@@ -63,7 +66,9 @@ public final class YinxinleLegacyModule: Module {
     Function("audioVolume") { (id: String, volume: Double) in self.audio.setVolume(id: id, volume: volume) }
     Function("audioLockScreen") { (id: String, active: Bool, metadata: [String: Any]) in self.audio.setLockScreen(id: id, active: active, metadata: metadata) }
     Function("audioDispose") { (id: String) in self.audio.dispose(id: id) }
-    AsyncFunction("audioSeek") { (id: String, seconds: Double, promise: Promise) in self.audio.seek(id: id, seconds: seconds) { promise.resolve($0) } }
+    AsyncFunction("audioSeek") { (id: String, seconds: Double, beforeMs: Double, afterMs: Double, promise: Promise) in
+      self.audio.seek(id: id, seconds: seconds, beforeMs: beforeMs, afterMs: afterMs) { promise.resolve($0) }
+    }
     AsyncFunction("setAudioMode") { (promise: Promise) in
       DispatchQueue.main.async { do { try self.audio.activateSession(); promise.resolve() } catch { promise.reject(error) } }
     }

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Modal, Platform, Pressable, Text, View } from 'react-native';
 import { expo } from '../../app.json';
 import { checkRelease } from '../lib/app-update';
-import { downloadUpdate, Update } from '../lib/update-download';
+import { downloadUpdate, verifyUpdate, Update } from '../lib/update-download';
 import { installUpdate } from '../lib/install-update';
 import { isMac } from '../lib/desktop';
 
@@ -38,7 +38,9 @@ export function StartupUpdate() {
     setMessage('');
     try {
       if (!file) setProgress(0);
-      const uri = file || await downloadUpdate(item, task.signal, setProgress);
+      const uri = file
+        ? await verifyUpdate(file, item, task.signal, setProgress)
+        : await downloadUpdate(item, task.signal, setProgress);
       if (task.signal.aborted) return;
       setFile(uri);
       setProgress(null);
@@ -62,7 +64,7 @@ export function StartupUpdate() {
         <Text style={{ color: '#FFF', fontSize: 15 }}>{message || (busy ? progress === 100 ? '正在校验安装包…' : '正在下载 ' + progress + '%' : hint)}</Text>
         {busy && <View style={{ height: 4, backgroundColor: '#444' }}><View style={{ height: 4, width: (progress ?? 0) + '%' as `${number}%`, backgroundColor: '#1ED760' }} /></View>}
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-          <Pressable accessibilityRole="button" onPress={close} style={{ minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' }}><Text style={{ color: '#FFF' }}>{busy ? '取消下载' : '稍后再说'}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={close} style={{ minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' }}><Text style={{ color: '#FFF' }}>{busy ? progress === 100 ? '取消更新' : '取消下载' : '稍后再说'}</Text></Pressable>
           {!busy && <Pressable accessibilityRole="button" onPress={() => void start(update)} style={{ backgroundColor: '#1ED760', paddingHorizontal: 20, minHeight: 48, justifyContent: 'center', borderRadius: 24 }}><Text style={{ color: '#111', fontWeight: '700' }}>{file ? android ? '再次安装' : '重新打开' : message ? '重试' : '立即更新'}</Text></Pressable>}
         </View>
       </View>

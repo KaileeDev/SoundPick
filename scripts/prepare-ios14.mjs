@@ -47,7 +47,6 @@ async function patch(file, before, after) {
  if (!text.includes(before)) throw new Error(`Compatibility patch no longer matches ${file}`);
  await writeFile(p, text.replace(before, after));
 }
-await patch('src/lib/update-download.ts', 'fs.EncodingType.Base64', "'base64'");
 await patch('src/lib/update-download.ts', "'expo-file-system/legacy'", "'expo-file-system/build/FileSystem'");
 await patch('src/app/_layout.tsx', "import { router, ThemeProvider as RouterThemeProvider, DefaultTheme } from 'expo-router';", "import { router } from 'expo-router';\nimport { ThemeProvider as RouterThemeProvider, DefaultTheme } from '@react-navigation/native';");
 await patch('src/app/_layout.tsx', 'tabBar={props =>', 'tabBar={(props: BottomTabBarProps) =>');

@@ -28,6 +28,10 @@ export class File extends Entry {
     if (typeof content === 'string') native.writeText(this.uri, content);
     else native.writeBase64(this.uri, fromByteArray(content instanceof Uint8Array ? content : new Uint8Array(content)));
   }
+  async digest(algorithm: 'SHA-256'): Promise<string> {
+    if (algorithm !== 'SHA-256') throw new Error('不支持的文件摘要算法');
+    return native.fileSHA256(this.uri);
+  }
   async text(): Promise<string> { return native.readText(this.uri); }
   async bytes(): Promise<Uint8Array> { return toByteArray(native.readBase64(this.uri)); }
   move(target: File) { native.moveFile(this.uri, target.uri); this.uri = target.uri; }

@@ -65,6 +65,40 @@ await test('playback event, failure, volume and lock metadata surface', async ()
   player.setActiveForLockScreen(true, { title: 'x'.repeat(600), artist: 'artist' }); assert.equal(calls.at(-1)[3].title.length, 512);
   emit(player, { error: 'native failure', isLoaded: false, playing: false }); assert.equal(player.currentStatus.error, 'native failure'); subscription.remove();
 });
+await test('seek forwards millisecond tolerances, including zero for exact repeat', async () => {
+  const seek = player.seekTo(9, 0, 0);
+  assert.deepEqual(calls.at(-1), ['audioSeek', player.id, 9, 0, 0]);
+  seeks.shift()(true); await seek;
+  const flexible = player.seekTo(15, 80, 120);
+  assert.deepEqual(calls.at(-1), ['audioSeek', player.id, 15, 80, 120]);
+  seeks.shift()(true); await flexible;
+});
+await test('time control changes are observable without clock changes', async () => {
+  emit(player, { isBuffering: true, timeControlStatus: 'waitingToPlayAtSpecifiedRate' });
+  const waiting = player.currentStatus;
+  assert.equal(waiting.timeControlStatus, 'waitingToPlayAtSpecifiedRate');
+  emit(player, { isBuffering: true, timeControlStatus: 'paused' });
+  assert.notEqual(player.currentStatus, waiting);
+  assert.equal(player.currentStatus.timeControlStatus, 'paused');
+  emit(player, { playing: true, timeControlStatus: 'playing' });
+  player.pause();
+  assert.equal(player.currentStatus.timeControlStatus, 'paused');
+});
+await test('metadata only refreshes an active session and cannot revive a replaced track', async () => {
+  player.setActiveForLockScreen(true, { title: 'A' });
+  player.updateLockScreenMetadata({ title: 'B', albumTitle: 'Album' });
+  assert.equal(calls.at(-1)[3].title, 'B');
+  assert.equal(calls.at(-1)[3].albumTitle, 'Album');
+  player.setActiveForLockScreen(false);
+  const inactive = calls.length;
+  player.updateLockScreenMetadata({ title: 'C' });
+  assert.equal(calls.length, inactive);
+  player.setActiveForLockScreen(true);
+  player.replace('file:///fresh.wav');
+  const count = calls.length;
+  player.updateLockScreenMetadata({ title: 'late' });
+  assert.equal(calls.length, count);
+});
 await test('native rejected operation is reported without unhandled rejection', async () => {
   native.audioPlay = () => Promise.reject(Error('session denied')); player.play(); await flush(); assert.equal(player.currentStatus.error, 'session denied');
 });

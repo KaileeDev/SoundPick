@@ -32,11 +32,9 @@ export function searchLibraryTracks(tracks: Track[], query: string): Track[] {
   const terms = libraryTerms(query);
   if (!terms.length) return tracks;
   return tracks.filter(track => {
-    let text = searchIndex.get(track);
-    if (text === undefined) {
-      text = normalize([track.title, track.artist, track.album].join(' '));
-      searchIndex.set(track, text);
-    }
+    const cached = searchIndex.get(track);
+    const text = cached ?? normalize([track.title, track.artist, track.album].join(' '));
+    if (cached === undefined) searchIndex.set(track, text);
     return terms.every(term => text.includes(term));
   });
 }

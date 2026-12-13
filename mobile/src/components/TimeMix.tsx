@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { ChevronRight, Play, RefreshCw } from 'lucide-react-native';
 import { isDevicePlayable } from '../lib/device-playable';
 import { mixRandom, planListening } from '../lib/listening';
@@ -11,6 +11,10 @@ import { usePlayer } from '../state/PlayerContext';
 import { Button, Cover, Label, Sheet } from './ui';
 import { MusicChip, musicColors as c, MusicText } from './MusicUI';
 import { useTheme } from '../state/ThemeContext';
+
+const mixShadow = Platform.OS === 'ios'
+  ? { shadowColor: '#000', shadowOffset: { width: -4, height: 4 }, shadowOpacity: .24, shadowRadius: 6 }
+  : { boxShadow: '-4px 4px 12px rgba(0,0,0,.24)', overflow: 'hidden' as const };
 
 function MixEditor({ tracks, close }: { tracks: Track[]; close: () => void }) {
   const { library, favorites } = useLibrary(), p = usePlayer(), { ui } = useTheme();
@@ -65,9 +69,9 @@ export function TimeMix({ padding, featured = false }: { padding: number; featur
     <Pressable accessibilityRole="button" accessibilityLabel="听一刻，按时间选歌" onPress={() => setOpen(true)}
       style={({ pressed }) => ({ flexDirection: 'row', gap: 16, alignItems: 'center', minHeight: featured ? 148 : 120, opacity: pressed ? .7 : 1 })}>
       <View style={{ width: 94 + (preview.length - 1) * 21, height: 106, marginLeft: 4 }}>
-        {preview.map((track, i) => <View key={track.id} style={{ position: 'absolute', left: i * 21, top: 6, zIndex: i,
+        {preview.map((track, i) => <View key={track.id} style={[mixShadow, { position: 'absolute', left: i * 21, top: 6, zIndex: i,
           transform: [{ rotate: ((i - (preview.length - 1) / 2) * 9) + 'deg' }], borderRadius: 9, borderWidth: 2,
-          borderColor: c.bg, overflow: 'hidden', boxShadow: '-4px 4px 12px rgba(0,0,0,.24)' }}>
+          borderColor: c.bg }]}>
           <Cover name={track.cover} size={90} style={{ borderRadius: 7 }} />
         </View>)}
       </View>

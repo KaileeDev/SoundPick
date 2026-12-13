@@ -51,7 +51,7 @@ export function MacSidebar({ state, emitter }: BottomTabBarProps) {
 
   return <View style={[styles.frame, { width: macSidebarWidth(width) }]}>
     <View style={styles.panel}>
-      <LinearGradient pointerEvents="none" colors={['#343A3D', '#212529', '#27282D']} style={styles.materialBackdrop} />
+      <LinearGradient pointerEvents="none" colors={['#343A3D', '#212529', '#27282D']} style={[StyleSheet.absoluteFill, styles.materialBackdrop]} />
       <MacGlass />
       <View style={styles.brand}><Logo /></View>
       <ScrollView contentContainerStyle={styles.navigation} showsVerticalScrollIndicator keyboardShouldPersistTaps="handled">
@@ -78,7 +78,7 @@ export function MacSidebar({ state, emitter }: BottomTabBarProps) {
 const styles = StyleSheet.create({
   frame: { padding: 10, paddingRight: 0, paddingBottom: 8 },
   panel: { flex: 1, borderRadius: 18, backgroundColor: '#212226', padding: 10 },
-  materialBackdrop: { ...StyleSheet.absoluteFill, borderRadius: 18 },
+  materialBackdrop: { borderRadius: 18 },
   brand: { paddingHorizontal: 8, paddingTop: 5, paddingBottom: 15 },
   navigation: { gap: 3, paddingBottom: 8 },
   row: { minHeight: 36, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 9 },

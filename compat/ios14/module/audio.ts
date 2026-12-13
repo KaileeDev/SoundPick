@@ -12,7 +12,7 @@ type NativeAudio = {
   audioVolume(id: string, volume: number): NativeResult;
   audioLockScreen(id: string, active: boolean, metadata: Record<string, string>): NativeResult;
   audioDispose(id: string): NativeResult;
-  audioSeek(id: string, seconds: number): Promise<boolean>;
+  audioSeek(id: string, seconds: number, beforeMs: number, afterMs: number): Promise<boolean>;
   setAudioMode(): NativeResult;
 };
 
@@ -33,6 +33,7 @@ export type AudioStatus = Readonly<{
   playing: boolean;
   didJustFinish: boolean;
   isBuffering: boolean;
+  timeControlStatus: 'playing' | 'paused' | 'waitingToPlayAtSpecifiedRate';
   error: string | null;
 }>;
 type NativeStatus = Partial<AudioStatus>;
@@ -44,7 +45,7 @@ let sequence = 0;
 const finiteTime = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
 const initialStatus = (id: string, generation: number): AudioStatus => Object.freeze({
   id, generation, currentTime: 0, duration: 0, isLoaded: false, playing: false,
-  didJustFinish: false, isBuffering: false, error: null,
+  didJustFinish: false, isBuffering: false, timeControlStatus: 'paused', error: null,
 });
 
 /** SDK 51 adapter. Snapshots change only when a status field changes. */
@@ -54,6 +55,7 @@ export class LegacyAudioPlayer {
   private snapshot = initialStatus(this.id, this.generation);
   private subscription: Subscription | null = null;
   private mounted = false;
+  private lockScreenActive = false;
   private level = 1;
   private seekSequence = 0;
   private listeners = new Set<(status: AudioStatus) => void>();
@@ -76,6 +78,8 @@ export class LegacyAudioPlayer {
         currentTime: finiteTime(event.currentTime), duration: finiteTime(event.duration),
         isLoaded: event.isLoaded === true, playing: event.playing === true,
         didJustFinish: event.didJustFinish === true, isBuffering: event.isBuffering === true,
+        timeControlStatus: event.timeControlStatus ?? (event.playing ? 'playing' :
+          event.isBuffering ? 'waitingToPlayAtSpecifiedRate' : 'paused'),
         error: typeof event.error === 'string' && event.error ? event.error.slice(0, 1024) : null,
       });
     });
@@ -87,7 +91,8 @@ export class LegacyAudioPlayer {
     const previous = this.snapshot;
     if (previous.generation === next.generation && previous.currentTime === next.currentTime &&
       previous.duration === next.duration && previous.isLoaded === next.isLoaded && previous.playing === next.playing &&
-      previous.didJustFinish === next.didJustFinish && previous.isBuffering === next.isBuffering && previous.error === next.error) return;
+      previous.didJustFinish === next.didJustFinish && previous.isBuffering === next.isBuffering &&
+      previous.timeControlStatus === next.timeControlStatus && previous.error === next.error) return;
     this.snapshot = Object.freeze(next);
     this.listeners.forEach(listener => listener(this.snapshot));
     this.subscribers.forEach(subscriber => subscriber());
@@ -95,7 +100,7 @@ export class LegacyAudioPlayer {
 
   private fail(error: unknown, generation = this.generation) {
     if (!this.mounted || generation !== this.generation) return;
-    this.publish({ ...this.snapshot, isLoaded: false, playing: false, isBuffering: false,
+    this.publish({ ...this.snapshot, isLoaded: false, playing: false, isBuffering: false, timeControlStatus: 'paused',
       error: (error instanceof Error ? error.message : String(error || '音频操作失败')).slice(0, 1024) });
   }
 
@@ -126,6 +131,7 @@ export class LegacyAudioPlayer {
   }
 
   replace(source: AudioSource) {
+    this.lockScreenActive = false;
     const generation = ++this.generation;
     ++this.seekSequence;
     this.publish(initialStatus(this.id, generation));
@@ -155,21 +161,22 @@ export class LegacyAudioPlayer {
 
   pause() {
     if (!this.mounted) return;
-    this.publish({ ...this.snapshot, playing: false, isBuffering: false });
+    this.publish({ ...this.snapshot, playing: false, isBuffering: false, timeControlStatus: 'paused' });
     this.invoke(() => native.audioPause(this.id));
   }
 
-  async seekTo(seconds: number): Promise<void> {
+  async seekTo(seconds: number, toleranceBeforeMs = 0, toleranceAfterMs = 0): Promise<void> {
     if (!this.mounted || !Number.isFinite(seconds)) throw new Error('音频尚未准备好，暂时无法跳转');
     const generation = this.generation, request = ++this.seekSequence;
     const target = this.duration > 0 ? Math.min(this.duration, Math.max(0, seconds)) : Math.max(0, seconds);
-    const finished = await native.audioSeek(this.id, target);
+    const finished = await native.audioSeek(this.id, target, finiteTime(toleranceBeforeMs), finiteTime(toleranceAfterMs));
     if (!this.mounted || generation !== this.generation || request !== this.seekSequence || finished !== true) throw new Error('音频跳转已取消');
     // Native emits the measured position. Do not replace it with a guessed target.
   }
 
   setActiveForLockScreen(active: boolean, metadata: AudioMetadata = {}) {
     if (!this.mounted) return;
+    this.lockScreenActive = active;
     const safe: Record<string, string> = {};
     for (const key of ['title', 'artist', 'albumTitle'] as const) {
       if (typeof metadata[key] === 'string') safe[key] = metadata[key]!.slice(0, 512);
@@ -177,13 +184,18 @@ export class LegacyAudioPlayer {
     this.invoke(() => native.audioLockScreen(this.id, active, safe));
   }
 
+  updateLockScreenMetadata(metadata: AudioMetadata) {
+    if (this.lockScreenActive) this.setActiveForLockScreen(true, metadata);
+  }
+
   remove() {
     if (!this.mounted) return;
     this.mounted = false;
+    this.lockScreenActive = false;
     ++this.generation; ++this.seekSequence;
     this.subscription?.remove(); this.subscription = null;
     // PlayerProvider saves progress during its own cleanup after this hook's cleanup.
-    this.snapshot = Object.freeze({ ...this.snapshot, generation: this.generation, isLoaded: false, playing: false, isBuffering: false });
+    this.snapshot = Object.freeze({ ...this.snapshot, generation: this.generation, isLoaded: false, playing: false, isBuffering: false, timeControlStatus: 'paused' });
     // Unmount errors cannot update an unmounted React tree.
     try { void Promise.resolve(native.audioDispose(this.id)).catch(() => {}); } catch { /* already disposed */ }
   }

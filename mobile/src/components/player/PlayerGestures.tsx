@@ -16,6 +16,10 @@ export function useVerticalSwipe(direction: 'up' | 'down', action: () => void) {
   }, [action, direction]);
 }
 
+const coverShadow = Platform.OS === 'ios'
+  ? { shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: .16, shadowRadius: 13 }
+  : { boxShadow: '0 10px 26px rgba(0,0,0,0.16)' };
+
 export function SwipeArtwork({ cover, size }: { cover: string; size: number }) {
   const { current, next, previous } = usePlayer(), { reduceMotion } = useTheme();
   const [x] = useState(() => new Animated.Value(0));
@@ -43,8 +47,7 @@ export function SwipeArtwork({ cover, size }: { cover: string; size: number }) {
   }, [next, previous, reduceMotion, size, x]);
   return <View testID="swipe-artwork" {...gestures} collapsable={false} accessible accessibilityRole="image"
     accessibilityLabel={current.title + ' 封面'} style={{ width: size, height: size, flexShrink: 0 }}>
-    <Animated.View pointerEvents="none" style={{ transform: [{ translateX: x }], width: size, height: size,
-      borderRadius: 14, boxShadow: '0 10px 26px rgba(0,0,0,0.16)' }}>
+    <Animated.View pointerEvents="none" style={{ ...coverShadow, transform: [{ translateX: x }], width: size, height: size, borderRadius: 14 }}>
       <NowPlayingCover cover={cover} size={size} />
     </Animated.View>
   </View>;
