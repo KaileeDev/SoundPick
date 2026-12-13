@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Track } from './model';
-import { ResolvedTrackCache, resolvedTrackKey } from './resolved-track-cache';
+import { ResolvedTrackCache, resolvedTrackKey, chooseRefreshingURL } from './resolved-track-cache';
 
 const track = (id = 'a'): Track => ({ id, title: '歌曲', artist: '歌手', album: '专辑', cover: 'coast', duration: 48, source: 'custom', platform: 'kw', musicInfo: { songmid: id, name: '歌曲', albumName: '专辑', types: [{ type: '320k' }] } });
 const key = (id: string) => resolvedTrackKey('source-a', track(id), '320k');
@@ -75,4 +75,42 @@ test('near-end refresh detects a URL that will expire before the next song, with
   cache.set(key('next'), 'next', 'https://example.test/refreshed.mp3', cache.ticket());
   now += 12_000;
   assert.equal(cache.get(key('next')), 'https://example.test/refreshed.mp3');
+});
+
+test('refresh in flight wins a switch before the previous URL expires', async () => {
+  const result = await chooseRefreshingURL(Promise.resolve('new'), () => 'almost-expired', 50);
+  assert.deepEqual(result, { url: 'new', refreshed: true });
+});
+
+test('slow refresh cannot hold a usable next URL hostage or renew its expiry', async () => {
+  let time = 0;
+  const cache = new ResolvedTrackCache(() => time);
+  remember(cache, 'next'); time = 55_000;
+  const result = await chooseRefreshingURL(new Promise(() => {}), () => cache.get(key('next')), 1);
+  assert.deepEqual(result, { url: 'https://example.test/next.mp3', refreshed: false });
+  time = 60_000;
+  assert.equal(cache.get(key('next')), undefined);
+});
+
+test('refresh failure uses a still valid fallback only, never a canceled result', async () => {
+  const cache = new ResolvedTrackCache();
+  remember(cache, 'next');
+  const ticket = cache.ticket();
+  const fallback = () => cache.isCurrent(ticket) ? cache.get(key('next')) : undefined;
+  assert.equal((await chooseRefreshingURL(Promise.reject(Error('expired')), fallback)).refreshed, false);
+  cache.cancel();
+  await assert.rejects(chooseRefreshingURL(Promise.reject(Error('canceled')), fallback), /canceled/);
+});
+
+test('an entry expiring while waiting cannot be handed to the decoder', async () => {
+  let now = 0;
+  const cache = new ResolvedTrackCache(() => now);
+  remember(cache, 'next');
+  let finish!: (url: string) => void;
+  const fresh = new Promise<string>(resolve => { finish = resolve; });
+  const result = chooseRefreshingURL(fresh, () => cache.get(key('next')), 1);
+  now = 65_000;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  finish('new');
+  assert.deepEqual(await result, { url: 'new', refreshed: true });
 });

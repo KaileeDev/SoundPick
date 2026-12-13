@@ -102,6 +102,19 @@ await test('metadata only refreshes an active session and cannot revive a replac
 await test('native rejected operation is reported without unhandled rejection', async () => {
   native.audioPlay = () => Promise.reject(Error('session denied')); player.play(); await flush(); assert.equal(player.currentStatus.error, 'session denied');
 });
+await test('an interruption is delivered even when the engine is already paused', async () => {
+  const probe = new LegacyAudioPlayer({ updateInterval: 500 });
+  probe.mount();
+  emit(probe);
+  const observed = [];
+  const sub = probe.addListener('playbackStatusUpdate', s => observed.push(s.soundPickInterrupted));
+  emit(probe, { soundPickInterrupted: true });
+  emit(probe, { soundPickInterrupted: true });
+  emit(probe, { playing: true });
+  assert.deepEqual(observed, [true, false]);
+  sub.remove();
+  probe.remove();
+});
 await test('unmount cancels late seek and Asset while preserving saved progress', async () => {
   let finish; assets.set(4, { uri: 'file:///disposed.wav', downloadAsync: () => new Promise(resolve => { finish = resolve; }) });
   player.replace(4); emit(player, { currentTime: 11 }); const pending = player.seekTo(5), pendingAssertion = assert.rejects(pending, /取消/);

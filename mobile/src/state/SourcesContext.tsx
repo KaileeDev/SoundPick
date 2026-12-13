@@ -6,7 +6,7 @@ import { selectSourceQuality, SourceDefinitions, SourceScript, SourceStatus } fr
 import { downloadSource } from '../lib/source-download';
 import { decodeChecks, safeSourceMessage, SourceCheck, SourceStage } from '../lib/source-diagnostics';
 import { Track } from '../lib/model';
-import { ResolvedTrackCache, resolvedTrackKey } from '../lib/resolved-track-cache';
+import { ResolvedTrackCache, resolvedTrackKey, chooseRefreshingURL } from '../lib/resolved-track-cache';
 import { automaticPlaybackPlatforms, PreferredPlaybackCatalog } from '../lib/preferred-playback';
 import type { SourcePlatform } from '../lib/catalog-search';
 import { sourceFetch } from '../lib/source-http';
@@ -149,15 +149,20 @@ export function SourcesProvider({ children }: React.PropsWithChildren) {
       && pending.media?.key === key ? pending.media.url : undefined;
     const ticket = cache.begin(), cached = cache.get(key);
     if (shared) warming.current = null;
-    if (cached) {
+    if (cached && !shared) {
       // Cache hits must still supersede an older exclusive playback resolution.
       runtime.cancel();
       return { url: cached, quality, sourceId: active.id, sourceName: active.name, platform: track.platform! };
     }
     try {
-      const url = await (shared ?? runtime.resolve(track, store.quality));
+      // A refresh is already in flight because the old URL is about to expire.
+      // Prefer that result. On failure only fall back to an unexpired hit, and
+      // never extend its original expiry or accept a canceled request.
+      const { url, refreshed } = shared && cached
+        ? await chooseRefreshingURL(shared, () => cache.isCurrent(ticket) ? cache.get(key) : undefined)
+        : { url: await (shared ?? runtime.resolve(track, store.quality)), refreshed: true };
       if (!mounted.current || !cache.isCurrent(ticket) || session.current?.identity !== runtime.identity || latest.current.activeId !== active.id || latest.current.quality !== store.quality) throw new Error('播放请求已取消或音源已切换');
-      cache.set(key, track.id, url, ticket);
+      if (refreshed) cache.set(key, track.id, url, ticket);
       reportCheck(active.id, 'resolve', true, `已解析「${track.title}」的播放地址，等待实际播放。`, track.platform);
       return { url, quality, sourceId: active.id, sourceName: active.name, platform: track.platform! };
     } catch (e) {

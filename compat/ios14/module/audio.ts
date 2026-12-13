@@ -32,6 +32,7 @@ export type AudioStatus = Readonly<{
   isLoaded: boolean;
   playing: boolean;
   didJustFinish: boolean;
+  soundPickInterrupted?: boolean;
   isBuffering: boolean;
   timeControlStatus: 'playing' | 'paused' | 'waitingToPlayAtSpecifiedRate';
   error: string | null;
@@ -77,6 +78,7 @@ export class LegacyAudioPlayer {
         id: this.id, generation: this.generation,
         currentTime: finiteTime(event.currentTime), duration: finiteTime(event.duration),
         isLoaded: event.isLoaded === true, playing: event.playing === true,
+        soundPickInterrupted: event.soundPickInterrupted === true,
         didJustFinish: event.didJustFinish === true, isBuffering: event.isBuffering === true,
         timeControlStatus: event.timeControlStatus ?? (event.playing ? 'playing' :
           event.isBuffering ? 'waitingToPlayAtSpecifiedRate' : 'paused'),
@@ -91,7 +93,7 @@ export class LegacyAudioPlayer {
     const previous = this.snapshot;
     if (previous.generation === next.generation && previous.currentTime === next.currentTime &&
       previous.duration === next.duration && previous.isLoaded === next.isLoaded && previous.playing === next.playing &&
-      previous.didJustFinish === next.didJustFinish && previous.isBuffering === next.isBuffering &&
+      !!previous.soundPickInterrupted === !!next.soundPickInterrupted && previous.didJustFinish === next.didJustFinish && previous.isBuffering === next.isBuffering &&
       previous.timeControlStatus === next.timeControlStatus && previous.error === next.error) return;
     this.snapshot = Object.freeze(next);
     this.listeners.forEach(listener => listener(this.snapshot));

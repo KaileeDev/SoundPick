@@ -95,6 +95,18 @@ const withAudioSession = config => withDangerousMod(config, ['android', async co
   private fun dispatchMetadataChanged(newMetadata: MediaMetadata) {
     val events = Player.Events(`, 1, 'lyric update dispatch');
 
+  const modulePath = path.join(service, '../AudioModule.kt');
+  const basePath = path.join(service, '../BaseAudioPlayer.kt');
+  const playerPath = path.join(service, '../AudioPlayer.kt');
+  const focus = require('./patch-audio-focus.cjs')({
+    moduleSource: await fs.readFile(modulePath, 'utf8'),
+    base: await fs.readFile(basePath, 'utf8'),
+    player: await fs.readFile(playerPath, 'utf8'),
+    controls,
+  }, replaceExactly);
+  controls = focus.controls;
+  await Promise.all([fs.writeFile(modulePath, focus.moduleSource), fs.writeFile(basePath, focus.base), fs.writeFile(playerPath, focus.player)]);
+
   const drawable = path.join(android, 'res/drawable');
   await fs.mkdir(drawable, { recursive: true });
   await fs.copyFile(path.join(__dirname, 'soundpick_media_icon.xml'), path.join(drawable, 'soundpick_media_icon.xml'));

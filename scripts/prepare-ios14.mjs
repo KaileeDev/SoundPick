@@ -8,6 +8,7 @@ const target = await realpath(requestedTarget);
 const excluded = new Set(['node_modules', 'ios', 'android', 'dist', '.expo', 'test-results', 'playwright-report', 'tests']);
 await cp(path.join(root, 'mobile'), target, { recursive: true, filter: p => !path.relative(path.join(root, 'mobile'), p).split(path.sep).some(part => excluded.has(part)) });
 await cp(path.join(root, 'compat/ios14/module'), path.join(target, 'modules/yinxinle-legacy'), { recursive: true });
+await cp(path.join(root, 'mobile/plugins/SoundPickInterruption.swift'), path.join(target, 'modules/yinxinle-legacy/ios/SoundPickInterruption.swift'));
 const manifest = JSON.parse(await readFile(path.join(root, 'compat/ios14/package.json'), 'utf8'));
 await writeFile(path.join(target, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
 // The modern application's lockfile describes a different native runtime.
@@ -23,7 +24,7 @@ if (config.expo.locales) {
   config.expo.locales[language] = locale.ios || locale;
  }
 }
-config.expo.plugins = config.expo.plugins.filter(p => !['expo-audio', 'expo-sharing'].includes(typeof p === 'string' ? p : p[0]));
+config.expo.plugins = config.expo.plugins.filter(p => !['expo-audio', 'expo-sharing', './plugins/with-apple-interruption.cjs'].includes(typeof p === 'string' ? p : p[0]));
 config.expo.plugins.push(['expo-build-properties', { ios: { deploymentTarget: '14.0' } }]);
 config.expo.ios.infoPlist.UIBackgroundModes = ['audio'];
 config.expo.ios.infoPlist.UIApplicationSceneManifest = {

@@ -273,3 +273,36 @@ test('a long player queue locates a distant current song and keeps playback cont
   await expect(current).toContainText('当前歌曲');
   expect(await page.locator('[data-testid^="queue-track-"]').count()).toBeLessThan(100);
 });
+
+test('an overdue sleep deadline wins over a suspended A/B loop at EOF', async ({ page }) => {
+  await page.goto('/');
+  await openCurrentPlayer(page);
+  await button(page, '片段复听').click();
+  await button(page, '开始复听').click();
+  await expect(button(page, '退出复听')).toBeVisible();
+  await expect.poll(() => clock(page)).toBeGreaterThan(.3);
+  await button(page, '定时关闭').click();
+  await button(page, '15 分钟后暂停').click();
+  await expect(button(page, '退出复听')).toBeVisible();
+  await page.evaluate(() => {
+    const audio = window.listeningAudio.at(-1)!;
+    const play = HTMLMediaElement.prototype.play;
+    (window as any).__afterDeadline = 0;
+    HTMLMediaElement.prototype.play = function () {
+      (window as any).__afterDeadline++;
+      return play.call(this);
+    };
+    // Simulate a delayed JS timer. The first event after suspension is EOF,
+    // with no preceding playing tick to check the sleep deadline.
+    const now = Date.now;
+    Date.now = () => now() + 8 * 60 * 60_000;
+    Object.defineProperty(audio, 'ended', { configurable: true, value: true });
+    Object.defineProperty(audio, 'currentTime', { configurable: true, value: audio.duration });
+    audio.dispatchEvent(new Event('timeupdate'));
+  });
+  await expect.poll(() => playingCount(page)).toBe(0);
+  await button(page, '退出复听').click();
+  await expect(button(page, '取消定时关闭')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__afterDeadline)).toBe(0);
+  expect((await state(page)).currentId).toBe('demo-coast');
+});

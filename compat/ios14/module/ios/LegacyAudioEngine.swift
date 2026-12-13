@@ -12,6 +12,7 @@ final class LegacyAudioEngine: NSObject {
     var player = AVPlayer()
     var generation = 0
     var volume: Float = 1
+    let interruption = SoundPickInterruption()
     var wantsPlayback = false
     var didJustFinish = false
     var error: String?
@@ -27,6 +28,7 @@ final class LegacyAudioEngine: NSObject {
     }
 
     func clear() {
+      interruption.cancel()
       wantsPlayback = false
       seekSequence += 1
       observations.forEach { $0.invalidate() }
@@ -53,8 +55,22 @@ final class LegacyAudioEngine: NSObject {
     let center = NotificationCenter.default
     sessionObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
       guard let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
-        AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
-      self?.pauseAll()
+        let kind = AVAudioSession.InterruptionType(rawValue: raw), let self = self else { return }
+      if kind == .began {
+        for state in self.players.values where state.interruption.begin() {
+          state.wantsPlayback = false
+          state.player.pause()
+          self.emit(state, interrupted: true)
+        }
+      } else if kind == .ended {
+        let flags = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+        let allowed = AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume)
+        for state in self.players.values {
+          guard let ticket = state.interruption.ticket else { continue }
+          state.interruption.finish(ticket, allowed: allowed && state.error == nil && !state.didJustFinish &&
+            state.player.currentItem?.status == .readyToPlay) { self.play(id: state.id) }
+        }
+      }
     })
     sessionObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
       guard let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue,
@@ -153,6 +169,7 @@ final class LegacyAudioEngine: NSObject {
       state.wantsPlayback = true
       do { try self.activateSession() }
       catch { state.wantsPlayback = false; state.error = error.localizedDescription; self.emit(state); return }
+      state.interruption.request()
       let wasFinished = state.didJustFinish
       state.didJustFinish = false
       if wasFinished {
@@ -171,6 +188,7 @@ final class LegacyAudioEngine: NSObject {
   func pause(id: String) {
     onMain { [weak self] in
       guard let self = self, let state = self.players[id] else { return }
+      state.interruption.cancel()
       state.wantsPlayback = false
       state.player.pause()
       self.emit(state)
@@ -179,9 +197,10 @@ final class LegacyAudioEngine: NSObject {
 
   private func pauseAll() {
     for state in players.values {
+      state.interruption.cancel()
       state.wantsPlayback = false
       state.player.pause()
-      emit(state)
+      emit(state, interrupted: true)
     }
   }
 
@@ -268,6 +287,7 @@ final class LegacyAudioEngine: NSObject {
       guard let self = self, let state = state, let item = item, self.players[state.id] === state,
         state.generation == generation, state.player.currentItem === item else { return }
       state.wantsPlayback = false
+      state.interruption.cancel()
       state.didJustFinish = true
       state.player.pause()
       self.emit(state)
@@ -284,7 +304,8 @@ final class LegacyAudioEngine: NSObject {
 
   private func finite(_ value: Double) -> Double { value.isFinite ? max(0, value) : 0 }
 
-  private func emit(_ state: Playback) {
+  private func emit(_ state: Playback, interrupted: Bool = false) {
+    if state.error != nil { state.interruption.cancel() }
     let item = state.player.currentItem
     let loaded = item?.status == .readyToPlay && state.error == nil
     let playing = loaded && state.player.timeControlStatus == .playing && !state.didJustFinish
@@ -296,7 +317,7 @@ final class LegacyAudioEngine: NSObject {
     @unknown default: control = state.wantsPlayback ? "waitingToPlayAtSpecifiedRate" : "paused"
     }
     send([
-      "timeControlStatus": control,
+      "timeControlStatus": control, "soundPickInterrupted": interrupted,
       "id": state.id, "generation": state.generation,
       "currentTime": finite(state.player.currentTime().seconds), "duration": finite(item?.duration.seconds ?? 0),
       "isLoaded": loaded, "playing": playing, "didJustFinish": state.didJustFinish,

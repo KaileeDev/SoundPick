@@ -2,7 +2,7 @@
   "expo": {
     "name": "拾音",
     "slug": "yinxinle",
-    "version": "0.6.3",
+    "version": "0.6.4",
     "scheme": "yinxinle",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -18,7 +18,7 @@
           "NSAllowsArbitraryLoads": true
         }
       },
-      "buildNumber": "14"
+      "buildNumber": "15"
     },
     "android": {
       "package": "app.yinxinle.music",
@@ -31,7 +31,7 @@
         "android.permission.INTERNET"
       ],
       "predictiveBackGestureEnabled": true,
-      "versionCode": 18
+      "versionCode": 19
     },
     "web": {
       "favicon": "./assets/favicon-monochrome.png",
@@ -62,6 +62,7 @@
       "expo-sharing",
       "./plugins/with-local-sync.cjs",
       "./plugins/with-media-entry.cjs",
+      "./plugins/with-apple-interruption.cjs",
       "./plugins/with-mac-catalyst.cjs",
       "expo-router"
     ]

@@ -1,9 +1,14 @@
 {
   "name": "yinxinle",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "main": "index.ts",
   "expo": {
     "autolinking": {
+      "ios": {
+        "buildFromSource": [
+          "expo-audio"
+        ]
+      },
       "android": {
         "buildFromSource": [
           "expo-audio"

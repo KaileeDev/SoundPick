@@ -113,17 +113,20 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     if (Platform.OS !== 'android' || !hasLoadedSong || loadedId.current !== current.id) return;
     player.updateLockScreenMetadata(lockScreenMetadata(current, mediaArtwork(cover), lyricInfo));
   }, [cover, current, hasLoadedSong, lyricInfo, player]);
-  // Trigger once when entering the last ten seconds, not on every clock tick.
-  const nearEnd = status.duration > 0 && status.duration - status.currentTime <= 10;
+  // Give slow sources a head start without fetching the audio itself.
+  const nearEnd = status.duration > 0 && status.duration - status.currentTime <= 15;
   useEffect(() => {
     if (loading || error || !hasLoadedSong || !enginePlaying || waiting) return;
-    const timer = setTimeout(() => {
+    const prepare = () => {
       if (!mounted.current || !wantsPlayback.current || !player.playing) return;
       const s = latest.current;
       if (s.loading || s.error || loadedId.current !== s.current.id || s.current.id !== current.id) return;
       const upcoming = upcomingTrack(s.queue, s.current.id, priorityNextId.current, s.mode === 'order', s.playOnce);
-      if (upcoming?.source === 'custom' && upcoming.id !== s.current.id) dependencies.current.sources.prefetchTrack(upcoming, nearEnd ? 12_000 : 0);
-    }, nearEnd ? 0 : 1500);
+      if (upcoming?.source === 'custom' && upcoming.id !== s.current.id) dependencies.current.sources.prefetchTrack(upcoming, nearEnd ? 17_000 : 0);
+    };
+    // Background JS timers can sleep through the entire end of the track.
+    if (nearEnd || AppState.currentState === 'background') { prepare(); return; }
+    const timer = setTimeout(prepare, 750);
     return () => clearTimeout(timer);
   }, [current.id, enginePlaying, error, hasLoadedSong, loading, mode, nearEnd, nextTrackId, playOnce, player, queue, waiting]);
   const lastSaved = useRef(0), restored = useRef(false);
@@ -179,10 +182,23 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       // Playback can be resumed from a headset or the system media session.
       const s = latest.current;
       if (loadedId.current !== s.current.id || next.error || next.didJustFinish || s.error) return;
+      if ('soundPickInterrupted' in next && next.soundPickInterrupted === true) {
+        // Native focus owns any permitted resume. A startup timeout must never
+        // request focus a second time, change provider or play over a call.
+        wantsPlayback.current = false;
+        stallMonitor.current.reset(); setBuffering(false);
+        if (s.loading) {
+          attempt.current?.abort();
+          latest.current.loading = false;
+          setLoading(false); setPhase('');
+        }
+        save();
+        return;
+      }
       if (next.playing) {
         wantsPlayback.current = true;
         if (Number.isFinite(next.currentTime)) lastPosition.current = next.currentTime;
-      } else if (!s.loading && next.isLoaded && next.timeControlStatus === 'paused' && !player.playing
+      } else if (!s.loading && (next.isLoaded || next.isBuffering) && next.timeControlStatus === 'paused' && !player.playing
         && (next.duration <= 0 || next.currentTime < next.duration - .5)) {
         // A pause outside the app must not be undone by a late transport error.
         wantsPlayback.current = false;
@@ -439,11 +455,11 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     rewinding.current = part;
     const live = () => mounted.current && activeSegment.current === part && revision === seekRevision.current;
     void seekEngine(part.start).then(() => {
-      if (live() && wantsPlayback.current && (atEnd || player.currentStatus.didJustFinish)) player.play();
+      if (live() && wantsPlayback.current && (atEnd || player.currentStatus.didJustFinish) && !expire(false)) player.play();
     }).catch(() => {
       if (live()) { stopSegment(); dependencies.current.library.setNotice('片段跳转失败，已退出复听。'); }
     }).finally(() => { if (rewinding.current === part) rewinding.current = null; });
-  }, [player, stopSegment, seekEngine]);
+  }, [player, stopSegment, seekEngine, expire]);
   useEffect(() => {
     if (!segment || !hasLoadedSong || !enginePlaying || loading || error) return;
     const timer = setInterval(() => {
@@ -483,7 +499,10 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       const s = latest.current;
       if (s.current.source === 'custom' && incompleteAudioError(proof.current?.track.duration ?? s.current.duration, event.duration)) return;
       ended.current = true;
-      if (activeSegment.current) { rewind(activeSegment.current, true); return; }
+      if (activeSegment.current) {
+        if (!expire(false)) rewind(activeSegment.current, true);
+        return;
+      }
       const finishedGroup = s.playOnce && s.queue.at(-1)?.id === s.current.id && !priorityNextId.current;
       const expired = expire(true);
       if (expired || finishedGroup) {
@@ -541,7 +560,10 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     inspect();
     const timer = setInterval(inspect, 250);
     const listener = AppState.addEventListener('change', state => { if (state === 'active') inspect(); });
-    return () => { listener.remove(); clearInterval(timer); };
+    const updates = Platform.OS === 'web' ? null : player.addListener('playbackStatusUpdate', event => {
+      if (AppState.currentState !== 'active' && waitingForAudio(event)) inspect();
+    });
+    return () => { updates?.remove(); listener.remove(); clearInterval(timer); };
   }, [player, enginePlaying, waiting, loading, error, loadedTrackId, current.id, handleInterruption]);
   useEffect(() => {
     const p = proof.current;

@@ -23,6 +23,8 @@
 
 验证可执行 `npm run typecheck`、`npm run lint`、`npm test` 和 `npm run test:ios14`。本地构建使用 scripts 下的脚本。Mac 构建会安装应用，测试时将 SOUNDPICK_MAC_INSTALL_DIR 指向单独的空目录。
 
+0.6.4 改进了弱网下的下一首地址刷新、音频中断后的条件恢复与熄屏播放。Android 使用独立测试模拟器，先打开内置试听队列。运行 `python3 scripts/qa-android-interruption.py emulator-5586 --calls` 模拟来电，或用 `bash scripts/qa-android-focus.sh emulator-5586` 临时安装无声应用测试音频焦点。序列号需替换为测试设备的实际值。熄屏检查用同一 Python 脚本的 `--minutes 12` 选项，按界面实际顺序传入 `--order` 与六首歌名。
+
 ## 发布流程
 
-在项目根目录运行 `node scripts/next-version.mjs 0.6.4`，参数为下一补丁版本。每轮只执行一次，脚本会同步版本与原生构建号。重新构建，按上表命名，上传到同一仓库对应的正式 Release，标签使用 v主版本.次版本.补丁号。只发布源码或预发布版本不会触发提示。
+在项目根目录运行 `node scripts/next-version.mjs 0.6.5`，参数为下一补丁版本。每轮只执行一次，脚本会同步版本与原生构建号。重新构建，按上表命名，上传到同一仓库对应的正式 Release，标签使用 v主版本.次版本.补丁号。只发布源码或预发布版本不会触发提示。

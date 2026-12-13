@@ -43,3 +43,22 @@ export class ResolvedTrackCache {
     while (this.entries.size > LIMIT) this.entries.delete(this.entries.keys().next().value!);
   }
 }
+
+/** A foreground tap must not wait a full source timeout for an optional refresh.
+ * Recheck the original expiry and request generation after waiting. */
+export async function chooseRefreshingURL(fresh: Promise<string>, fallback: () => string | undefined, graceMs = 600) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      fresh,
+      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), graceMs); }),
+    ]);
+    if (result !== undefined) return { url: result, refreshed: true };
+  } catch (error) {
+    const url = fallback();
+    if (!url) throw error;
+    return { url, refreshed: false };
+  } finally { clearTimeout(timer); }
+  const url = fallback();
+  return url ? { url, refreshed: false } : { url: await fresh, refreshed: true };
+}

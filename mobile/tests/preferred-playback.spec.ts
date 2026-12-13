@@ -200,3 +200,54 @@ test('canceling a promoted prefetch cannot restart playback or cache its late re
   await expect(full.getByRole('button', { name: '暂停播放', exact: true })).toBeVisible();
   expect(resolutions).toBe(2);
 });
+
+for (const refresh of ['ready', 'held'] as const) {
+  test(`a near-expiry next URL uses the ${refresh === 'ready' ? 'refreshed address' : 'still valid fallback'} on a skip`, async ({ page }) => {
+    await prepare(page, { platforms: ['kw'] });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let resolutions = 0;
+    const decoded: string[] = [];
+    await page.route('http://127.0.0.1:8788/request', async route => {
+      const url = new URL(route.request().postDataJSON().url);
+      if (url.hostname !== 'source.example.test' || url.searchParams.get('id') !== 'old1') return route.fallback();
+      const sequence = ++resolutions;
+      if (sequence === 2) await held;
+      await route.fulfill({ json: { statusCode: 200, headers: {}, body: JSON.stringify({
+        url: `https://audio.example.test/next-${sequence}.wav`,
+      }) } }).catch(() => {});
+    });
+    await page.route('https://audio.example.test/next-*.wav', route => {
+      decoded.push(new URL(route.request().url()).pathname);
+      return route.fallback();
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: '开始收听 旧推荐甲', exact: true }).click();
+    await page.getByRole('button', { name: '打开播放器，旧推荐甲', exact: true }).click();
+    const full = page.getByTestId('full-player');
+    try {
+      await expect.poll(() => resolutions).toBe(1);
+      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        // Move the cache clock ahead 45 s and inject a position 14 s before EOF.
+        const now = Date.now;
+        Date.now = () => now() + 45_000;
+        const audio = (window as any).__preferredAudios.at(-1) as HTMLAudioElement;
+        Object.defineProperty(audio, 'currentTime', { configurable: true, value: 226 });
+        audio.dispatchEvent(new Event('timeupdate'));
+      });
+      await expect.poll(() => resolutions).toBe(2);
+      expect(decoded).toEqual([]);
+      await full.getByRole('button', { name: '下一首', exact: true }).click();
+      // Fast paths can complete before the debounced feedback is visible.
+      // Assert which address actually reaches the decoder instead.
+      if (refresh === 'ready') release();
+      await expect.poll(() => decoded[0], { timeout: 4000 }).toBe(refresh === 'ready' ? '/next-2.wav' : '/next-1.wav');
+      await expect.poll(() => page.evaluate(() => (window as any).__preferredAudios.at(-1).currentTime)).toBeGreaterThan(.3);
+    } finally { release(); }
+    await expect(full.getByRole('heading', { name: '旧推荐乙', exact: true })).toBeVisible();
+    await expect(full.getByRole('button', { name: '暂停播放', exact: true })).toBeVisible();
+    expect(resolutions).toBe(2);
+    expect(new Set(decoded).size).toBe(1);
+  });
+}
