@@ -1,0 +1,11 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.soundpick.source'
+version = '1.0.0'
+
+android {
+  namespace 'app.soundpick.source'
+}

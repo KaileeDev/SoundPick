@@ -2,7 +2,7 @@
   "expo": {
     "name": "拾音",
     "slug": "yinxinle",
-    "version": "0.6.8",
+    "version": "0.6.9",
     "scheme": "yinxinle",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -18,7 +18,7 @@
           "NSAllowsArbitraryLoads": true
         }
       },
-      "buildNumber": "19"
+      "buildNumber": "20"
     },
     "android": {
       "package": "app.yinxinle.music",
@@ -31,7 +31,7 @@
         "android.permission.INTERNET"
       ],
       "predictiveBackGestureEnabled": true,
-      "versionCode": 23
+      "versionCode": 24
     },
     "web": {
       "favicon": "./assets/favicon-monochrome.png",

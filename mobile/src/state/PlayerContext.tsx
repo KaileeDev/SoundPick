@@ -36,6 +36,16 @@ function lockScreenMetadata(track: Track, artworkUrl = mediaArtwork(track.cover)
   return { title: track.title, artist: track.artist, albumTitle: track.album, artworkUrl, ...(lyricInfo ? { lyricInfo } : {}) };
 }
 
+// The legacy Apple adapter takes only the first two arguments.
+function activateSession(player: {
+  setActiveForLockScreen(active: boolean, metadata: ReturnType<typeof lockScreenMetadata>,
+    options?: { showNextTrack: boolean; showPreviousTrack: boolean; showSeekForward: boolean; showSeekBackward: boolean }): void;
+}, track: Track) {
+  player.setActiveForLockScreen(true, lockScreenMetadata(track), Platform.OS === 'android'
+    ? { showNextTrack: true, showPreviousTrack: true, showSeekForward: false, showSeekBackward: false }
+    : undefined);
+}
+
 export type PlayTrackOptions = { mode?: PlayMode; playOnce?: boolean };
 type Player = {
   current: Track; queue: Track[]; nextTrackId: string | null; playing: boolean; loading: boolean; buffering: boolean; phase: string; error: string; ready: boolean;
@@ -210,6 +220,13 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
         // A pending seek, segment replay or end event must also lose its
         // right to start. The decoder can already be reporting an error.
         if (latest.current.loading || wantsPlayback.current) cancel();
+        return;
+      }
+      if ('soundPickTrackCommand' in next) return;
+      // External pause can arrive while the old item is stopped and the new
+      // URL is still resolving. No decoder state change is guaranteed then.
+      if ('soundPickInterrupted' in next && next.soundPickInterrupted === true && latest.current.loading && !loadedId.current) {
+        cancel();
         return;
       }
       eventError.current = next.error;
@@ -396,7 +413,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
             if (Platform.OS === 'android' && lockScreenPlayer.current === player) {
               player.updateLockScreenMetadata(lockScreenMetadata(track));
             } else {
-              player.setActiveForLockScreen(true, lockScreenMetadata(track));
+              activateSession(player, track);
               lockScreenPlayer.current = player;
             }
             proof.current = resolved ? { sourceId: resolved.sourceId, track: playbackTrack, last: player.currentTime, advanced: 0, verified: false } : null;
@@ -543,6 +560,12 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     // Handle the actual finish event, including the short pulse from native
     // decoders that may disappear before React renders the next clock tick.
     const listener = player.addListener('playbackStatusUpdate', event => {
+      if ('soundPickTrackCommand' in event) {
+        if (!mounted.current || !latest.current.ready || !latest.current.queue.length || expire(false)) return;
+        if (event.soundPickTrackCommand === 'next') next();
+        if (event.soundPickTrackCommand === 'previous') previous();
+        return;
+      }
       if (!event.didJustFinish) {
         ended.current = false;
         if (event.playing && wantsPlayback.current && loadedId.current === latest.current.current.id) {
@@ -575,7 +598,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       if (s.mode === 'repeat' && !priorityNextId.current) void start(s.current, undefined, 0, s.historyIds); else next();
     });
     return () => listener.remove();
-  }, [player, next, start, expire, cancel, rewind, save]);
+  }, [player, next, previous, start, expire, cancel, rewind, save]);
   const handleInterruption = useCallback((message: string) => {
     const s = latest.current;
     if (!wantsPlayback.current || s.loading || loadedId.current !== s.current.id || handledError.current === s.current.id) return;

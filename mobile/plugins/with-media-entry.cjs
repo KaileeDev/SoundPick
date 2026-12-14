@@ -95,15 +95,40 @@ const withAudioSession = config => withDangerousMod(config, ['android', async co
   private fun dispatchMetadataChanged(newMetadata: MediaMetadata) {
     val events = Player.Events(`, 1, 'lyric update dispatch');
 
+  // Kotlin's interface delegation skips the Java default methods on Player.Listener.
+  // Media3 needs these individual callbacks to update the platform session even
+  // when the item is fully buffered and there are no further progress updates.
+  metadata = replaceExactly(metadata, '  ) : Player.Listener by listener {',
+    `  ) : Player.Listener {
+    override fun onPlaybackStateChanged(playbackState: Int) = listener.onPlaybackStateChanged(playbackState)
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+      listener.onPlayWhenReadyChanged(playWhenReady, reason)
+    override fun onIsPlayingChanged(isPlaying: Boolean) = listener.onIsPlayingChanged(isPlaying)
+    override fun onPlaybackSuppressionReasonChanged(reason: Int) = listener.onPlaybackSuppressionReasonChanged(reason)
+    override fun onIsLoadingChanged(isLoading: Boolean) = listener.onIsLoadingChanged(isLoading)
+    override fun onPlayerError(error: androidx.media3.common.PlaybackException) = listener.onPlayerError(error)
+    override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) =
+      listener.onMediaItemTransition(mediaItem, reason)
+    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) =
+      listener.onTimelineChanged(timeline, reason)
+    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) =
+      listener.onPositionDiscontinuity(oldPosition, newPosition, reason)
+    override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) =
+      listener.onPlaybackParametersChanged(playbackParameters)
+    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) =
+      listener.onAvailableCommandsChanged(this@MetadataInjectingPlayer.availableCommands)
+`, 1, 'media session listener callbacks');
+
   const modulePath = path.join(service, '../AudioModule.kt');
   const basePath = path.join(service, '../BaseAudioPlayer.kt');
   const playerPath = path.join(service, '../AudioPlayer.kt');
-  const focus = require('./patch-audio-focus.cjs')({
+  const audio = require('./patch-audio-focus.cjs')({
     moduleSource: await fs.readFile(modulePath, 'utf8'),
     base: await fs.readFile(basePath, 'utf8'),
     player: await fs.readFile(playerPath, 'utf8'),
     controls,
   }, replaceExactly);
+  const focus = require('./patch-media-queue.cjs')(audio, replaceExactly);
   controls = focus.controls;
   await fs.copyFile(path.join(__dirname, 'SoundPickRoute.java'), path.join(service, '../SoundPickRoute.java'));
   await Promise.all([fs.writeFile(modulePath, focus.moduleSource), fs.writeFile(basePath, focus.base), fs.writeFile(playerPath, focus.player)]);
