@@ -1,3 +1,4 @@
+import { sourceDeadline } from './source-deadline';
 import { utf8Bytes } from './model';
 export type SourceHTTPOptions = { method?: string; headers?: Record<string, string>; body?: unknown; form?: Record<string, unknown>; formData?: Record<string, unknown>; timeout?: number };
 export type SourceHTTPResult = { statusCode: number; headers: Record<string, string>; body: unknown };
@@ -48,7 +49,7 @@ export async function sourceHTTP(url: string, options: SourceHTTPOptions, signal
   const controller = new AbortController();
   const abort = () => controller.abort(); signal.addEventListener('abort', abort, { once: true });
   if (signal.aborted) controller.abort();
-  const timer = setTimeout(abort, Math.min(20000, Math.max(1000, Number(options.timeout) || 15000)));
+  const cancelTimer = sourceDeadline(abort, Math.min(20000, Math.max(1000, Number(options.timeout) || 15000)));
   try {
     const response = await sourceFetch(sourceURL(url), { method: options.method || (body ? 'POST' : 'GET'), headers, body, signal: controller.signal });
     if (Number(response.headers.get('content-length') || 0) > LIMIT) throw new Error('音源返回数据超过 2 MB');
@@ -60,5 +61,5 @@ export async function sourceHTTP(url: string, options: SourceHTTPOptions, signal
   } catch (error) {
     if (controller.signal.aborted && !signal.aborted) throw new Error('音源网络请求超时，请检查网络后重试。');
     throw error;
-  } finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
+  } finally { cancelTimer(); signal.removeEventListener('abort', abort); }
 }

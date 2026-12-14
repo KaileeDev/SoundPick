@@ -192,7 +192,7 @@ export function SourcesProvider({ children }: React.PropsWithChildren) {
     return preferredCatalog.current.match(track, platform, { signal, fetchImpl: sourceFetch });
   }, [active, store.quality]);
   const invalidateResolvedTrack = useCallback((track: Track) => resolvedCache.current.invalidate(track.id), []);
-  const prefetchTrack = useCallback((track: Track, minimumLifetime = 0) => {
+  const prefetchTrack = useCallback((track: Track, minimumLifetime = 0, prepared?: (track: Track, media: ResolvedTrack) => void) => {
     const runtime = session.current;
     if (!active || status !== 'ready' || !runtime || warming.current) return;
     const cache = resolvedCache.current, ticket = cache.ticket();
@@ -212,10 +212,14 @@ export function SourcesProvider({ children }: React.PropsWithChildren) {
       if (!definition || !preferred.musicInfo) return;
       const quality = selectSourceQuality(definition.qualitys, store.quality, preferred.musicInfo);
       const key = resolvedTrackKey(active.id, preferred, quality);
-      if (cache.get(key, minimumLifetime)) return;
-      request.media = { key, url: runtime.resolve(preferred, store.quality, false) };
-      const url = await request.media.url;
-      if (valid()) cache.set(key, preferred.id, url, ticket);
+      let url = cache.get(key, minimumLifetime);
+      if (!url) {
+        request.media = { key, url: runtime.resolve(preferred, store.quality, false) };
+        url = await request.media.url;
+        if (!valid()) return;
+        cache.set(key, preferred.id, url, ticket);
+      }
+      prepared?.(preferred, { url, quality, sourceId: active.id, sourceName: active.name, platform: preferred.platform! });
     }).catch(() => { /* A speculative miss must not interrupt the current song. */ }).finally(() => {
       if (warming.current === request) warming.current = null;
     });

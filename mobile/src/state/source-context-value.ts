@@ -18,7 +18,7 @@ type Sources = {
   resolveTrackDetails: (track: Track) => Promise<ResolvedTrack>;
   matchPlaybackTrack: (track: Track, platform: SourcePlatform, signal?: AbortSignal) => Promise<Track>;
   invalidateResolvedTrack: (track: Track) => void;
-  prefetchTrack: (track: Track, minimumLifetime?: number) => void;
+  prefetchTrack: (track: Track, minimumLifetime?: number, prepared?: (track: Track, media: ResolvedTrack) => void) => void;
   resolveDownload: (track: Track) => Promise<ResolvedTrack>;
   reportCheck: (sourceId: string, stage: SourceStage, ok: boolean, message: string, platform?: string) => void;
   cancelResolve: (next?: Track) => void;

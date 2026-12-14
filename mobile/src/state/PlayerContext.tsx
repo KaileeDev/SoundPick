@@ -1,4 +1,3 @@
-/* eslint-disable react-hooks/immutability -- Expo Audio exposes imperative native volume setters. */
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -20,7 +19,8 @@ import { isMusicArtworkURL } from '../lib/music-artwork';
 import { colorOsLyricInfo } from '../lib/media-lyrics';
 import { useTrackCover } from '../components/useTrackCover';
 import { useLibrary } from './LibraryContext';
-import { useSources } from './SourcesContext';
+import { afterUnavailable, canStageNext } from '../lib/continuation';
+import { useSources, type ResolvedTrack } from './SourcesContext';
 import { PlaybackLyricsContext, usePlaybackLyrics } from './PlaybackLyrics';
 
 const SNAPSHOT_KEY = 'yinxinle.player.v1';
@@ -109,6 +109,14 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   }, [player, stopSegment]);
   const [nextTrackId, setNextTrackIdState] = useState<string | null>(null), priorityNextId = useRef<string | null>(null);
   const setNextTrackId = useCallback((id: string | null) => { priorityNextId.current = id; setNextTrackIdState(id); }, []);
+  const staged = useRef<{ token: string; from: string; song: Track; played: Track; media: ResolvedTrack } | null>(null);
+  const handoffSerial = useRef(0);
+  const dropNext = useCallback(() => {
+    const old = staged.current;
+    staged.current = null;
+    if (old) (player as typeof player & { setSoundPickNext?: (url: string | null, token: string) => boolean })
+      .setSoundPickNext?.(null, old.token);
+  }, [player]);
   const lastPosition = useRef(0);
   const attempt = useRef<AbortController | null>(null), loadedId = useRef(''), objectURL = useRef(''), autoRetries = useRef(0), handledError = useRef('');
   const eventError = useRef<string | null>(null), wantsPlayback = useRef(false);
@@ -131,6 +139,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   const nearEnd = status.duration > 0 && status.duration - status.currentTime <= 15;
   useEffect(() => {
     if (loading || error || !hasLoadedSong || !enginePlaying || waiting) return;
+    if (Platform.OS === 'android' && nearEnd) return;
     const prepare = () => {
       if (!mounted.current || !wantsPlayback.current || !player.playing) return;
       const s = latest.current;
@@ -194,6 +203,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     }, () => { if (mounted.current) { setReady(true); dependencies.current.library.setNotice('上次播放状态无法读取，音乐库未受影响。'); } });
   }, [library.ready, setNextTrackId]);
   const cancel = useCallback(() => {
+    dropNext();
     wantsPlayback.current = false;
     clock.current.reset(); stallMonitor.current.reset(); setBuffering(false);
     attempt.current?.abort(); dependencies.current.sources.cancelResolve(); player.pause();
@@ -202,7 +212,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     latest.current = { ...s, loading: false, resumePosition: position };
     setResumePosition(position);
     setLoading(false); setPhase(''); save();
-  }, [player, save]);
+  }, [player, save, dropNext]);
   useEffect(() => {
     mounted.current = true;
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => dependencies.current.library.setNotice('后台播放初始化失败，前台播放仍可尝试。'));
@@ -296,7 +306,45 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     return () => { change.remove(); progress?.remove(); };
   }, [player, loading, segment, sleep]);
 
-  const start = useCallback(async (track: Track, tracks?: Track[], position = 0, history?: string[], retryCount = 0) => {
+  // The React view can be suspended at the end of a long track. Use the
+  // player's clock directly and attach only one fresh URL to Media3.
+  useEffect(() => {
+    const native = player as typeof player & { setSoundPickNext?: (url: string | null, token: string) => boolean };
+    if (Platform.OS !== 'android' || !native.setSoundPickNext || !hasLoadedSong || segment || sleep?.kind === 'end') return;
+    const song = upcomingTrack(queue, current.id, nextTrackId, mode === 'order', playOnce);
+    if (!song || song.id === current.id || song.source !== 'custom') return;
+    const deadline = sleep?.kind === 'time' ? sleep.deadline : null;
+    let active = true, retryAt = 0;
+    const eligible = () => active && wantsPlayback.current && !latest.current.loading && !activeSegment.current &&
+      loadedId.current === current.id && latest.current.current.id === current.id && player.playing &&
+      canStageNext(player.duration, player.currentTime, false, deadline, Date.now());
+    const prepare = () => {
+      if (!eligible()) {
+        if (staged.current?.from === current.id && player.duration - player.currentTime > 22) dropNext();
+        return;
+      }
+      if (staged.current || Date.now() < retryAt) return;
+      retryAt = Date.now() + 6000;
+      const source = dependencies.current.sources;
+      source.prefetchTrack(song, 25000, (played, media) => {
+        void (async () => {
+          if (!eligible() || staged.current || await storedAudio(song.id) ||
+            (song.id !== played.id && await storedAudio(played.id))) return;
+          if (!eligible() || staged.current) return;
+          const token = String(++handoffSerial.current);
+          if (native.setSoundPickNext?.(media.url, token)) staged.current = { token, from: current.id, song, played, media };
+        })().catch(() => { /* The regular start path still handles a failed preparation. */ });
+      });
+    };
+    const clockListener = player.addListener('playbackStatusUpdate', event => {
+      if (event.playing && event.duration > 0 && !('soundPickTransition' in event)) prepare();
+    });
+    prepare();
+    return () => { active = false; clockListener.remove(); dropNext(); };
+  }, [player, current.id, queue, nextTrackId, mode, playOnce, hasLoadedSong, segment, sleep,
+    sources.active?.id, sources.quality, sources.status, dropNext]);
+
+  const start = useCallback(async function startTrack(track: Track, tracks?: Track[], position = 0, history?: string[], retryCount = 0, visited?: string[]): Promise<void> {
     if (!latest.current.ready) return;
     const before = latest.current;
     const targetQueue = queueForPlayback(before.queue, track, tracks);
@@ -304,6 +352,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       dependencies.current.library.setNotice('队列超过 10,000 首，请选择较短的列表。');
       return;
     }
+    dropNext();
     snapshotReadable.current = true;
     setSeekWarning(''); setPhase('正在加载音频…');
     attempt.current?.abort(); dependencies.current.sources.cancelResolve(track); player.pause();
@@ -442,9 +491,18 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       failure = error;
     }
     if (!live()) return;
+    if (visited && track.source === 'custom' && sameSource() && wantsPlayback.current &&
+      latest.current.mode === 'order' && latest.current.queue === targetQueue && !priorityNextId.current &&
+      !(failure instanceof IncompleteAudioError) && !expire(false)) {
+      const alternative = afterUnavailable(targetQueue, track.id, visited, latest.current.playOnce);
+      if (alternative) {
+        dependencies.current.library.setNotice('上一首暂时无法播放，已尝试下一首。');
+        return startTrack(alternative, undefined, 0, undefined, 0, [...visited, track.id]);
+      }
+    }
     const message = safeSourceMessage(failure || '播放失败');
     setLoading(false); setPhase(''); setError(message); handledError.current = track.id;
-  }, [player, save, setNextTrackId, expire, stopSegment, seekEngine]);
+  }, [player, save, setNextTrackId, expire, stopSegment, seekEngine, dropNext]);
   const playTrack = useCallback((track: Track, tracks?: Track[], options?: PlayTrackOptions) => {
     if (tracks?.length) { setNextTrackId(null); setPlayOnce(options?.playOnce === true); }
     stopSegment();
@@ -560,6 +618,44 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     // Handle the actual finish event, including the short pulse from native
     // decoders that may disappear before React renders the next clock tick.
     const listener = player.addListener('playbackStatusUpdate', event => {
+      if ('soundPickTransition' in event) {
+        const pending = staged.current, s = latest.current;
+        if (!pending || pending.token !== event.soundPickTransition || pending.from !== s.current.id) return;
+        staged.current = null;
+        if (!mounted.current || expire(true)) return;
+        const { song, played, media } = pending;
+        const history = pushPlayHistory(s.historyIds, s.current.id, song.id);
+        ended.current = false;
+        if (priorityNextId.current === song.id) setNextTrackId(null);
+        const controller = new AbortController();
+        attempt.current?.abort(); attempt.current = controller;
+        loadedId.current = song.id; lastPosition.current = 0;
+        autoRetries.current = 0; handledError.current = ''; eventError.current = null;
+        clock.current.reset(); stallMonitor.current.reset(); seekRevision.current++;
+        latest.current = { ...s, current: song, historyIds: history, resumePosition: 0, status: event, loading: true, error: '' };
+        setCurrent(song); setLoadedTrackId(song.id); setHistoryIds(history); setResumePosition(0);
+        setSeekWarning(''); setBuffering(false); setError(''); setLoading(true); setPhase('正在缓冲…');
+        setStreamInfo({ trackId: song.id, quality: media.quality, sourceName: media.sourceName, sourceId: media.sourceId, platform: media.platform });
+        proof.current = { sourceId: media.sourceId, track: played, last: 0, advanced: 0, verified: false };
+        player.updateLockScreenMetadata(lockScreenMetadata(song));
+        dependencies.current.library.ensureTrack(song);
+        // A transition can be followed immediately by a decoder error.
+        // Confirm the new media before committing it to recent plays.
+        const live = () => mounted.current && attempt.current === controller && !controller.signal.aborted &&
+          loadedId.current === song.id && latest.current.current.id === song.id;
+        const read = () => ({ ...player.currentStatus, error: eventError.current });
+        void waitForPlayback(read, controller.signal, 'playing', 8000, played.duration,
+          check => player.addListener('playbackStatusUpdate', check)).then(() => {
+          if (!live()) return;
+          latest.current.loading = false; lastPlayedId.current = song.id;
+          setLoading(false); setPhase(''); dependencies.current.library.recordPlay(song.id); save();
+        }, () => {
+          if (!live() || !wantsPlayback.current || expire(false)) return;
+          dependencies.current.sources.invalidateResolvedTrack(played);
+          void start(song, undefined, 0, history, 1, [s.current.id]);
+        });
+        return;
+      }
       if ('soundPickTrackCommand' in event) {
         if (!mounted.current || !latest.current.ready || !latest.current.queue.length || expire(false)) return;
         if (event.soundPickTrackCommand === 'next') next();
@@ -595,10 +691,14 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
         save();
         return;
       }
-      if (s.mode === 'repeat' && !priorityNextId.current) void start(s.current, undefined, 0, s.historyIds); else next();
+      if (s.mode === 'repeat' && !priorityNextId.current) void start(s.current, undefined, 0, s.historyIds);
+      else if (s.mode === 'order' && Platform.OS === 'android') {
+        const song = upcomingTrack(s.queue, s.current.id, priorityNextId.current, true, s.playOnce);
+        if (song) void start(song, undefined, 0, undefined, 0, [s.current.id]);
+      } else next();
     });
     return () => listener.remove();
-  }, [player, next, previous, start, expire, cancel, rewind, save]);
+  }, [player, next, previous, start, expire, cancel, rewind, save, setNextTrackId]);
   const handleInterruption = useCallback((message: string) => {
     const s = latest.current;
     if (!wantsPlayback.current || s.loading || loadedId.current !== s.current.id || handledError.current === s.current.id) return;

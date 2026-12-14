@@ -128,7 +128,8 @@ const withAudioSession = config => withDangerousMod(config, ['android', async co
     player: await fs.readFile(playerPath, 'utf8'),
     controls,
   }, replaceExactly);
-  const focus = require('./patch-media-queue.cjs')(audio, replaceExactly);
+  const queue = require('./patch-media-queue.cjs')(audio, replaceExactly);
+  const focus = require('./patch-media-handoff.cjs')(queue, replaceExactly);
   controls = focus.controls;
   await fs.copyFile(path.join(__dirname, 'SoundPickRoute.java'), path.join(service, '../SoundPickRoute.java'));
   await Promise.all([fs.writeFile(modulePath, focus.moduleSource), fs.writeFile(basePath, focus.base), fs.writeFile(playerPath, focus.player)]);

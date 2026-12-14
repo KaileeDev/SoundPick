@@ -1,3 +1,4 @@
+import { sourceDeadline } from './source-deadline';
 import { AUTOMATIC_PLATFORM_PRIORITY, CATALOG_PLATFORMS, SourcePlatform, toLibraryTrack } from './catalog-search';
 import { lookupRecordingPage } from './recording-lookup';
 import { artistKey, artistNames } from './music-profile';
@@ -34,7 +35,7 @@ export class PreferredPlaybackCatalog {
     this.matches.delete(key);
     const controller = new AbortController(), abort = () => controller.abort();
     options.signal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, 8000);
+    const cancelTimer = sourceDeadline(abort, 8000);
     const name = CATALOG_PLATFORMS.find(entry => entry.id === platform)?.name;
     try {
       const result = await lookupRecordingPage(platform, `${track.title} ${track.artist}`.slice(0, 120), { signal: controller.signal, fetchImpl: options.fetchImpl });
@@ -48,6 +49,6 @@ export class PreferredPlaybackCatalog {
       this.matches.set(key, { track: preferred, expires: this.now() + 10 * 60_000 });
       while (this.matches.size > 80) this.matches.delete(this.matches.keys().next().value!);
       return preferred;
-    } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); }
+    } finally { cancelTimer(); options.signal?.removeEventListener('abort', abort); }
   }
 }

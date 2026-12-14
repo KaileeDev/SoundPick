@@ -13,6 +13,18 @@ const post = (message: Message) => {
   if (sendNative) sendNative(serialized); else if (sendWorker) sendWorker(message); else sendParent(message, '*');
 };
 const httpCallbacks = new Map<string, (err: Error | null, response?: any, body?: any) => void>();
+// Keep the native HTTP limit. A source can fan out during URL lookup, and
+// cancellation can race late replies. Queue one extra batch inside the sandbox.
+const waiting = new Map<string, Message>();
+const limit = 12;
+function drain() {
+  while (waiting.size && httpCallbacks.size - waiting.size < limit) {
+    const [id, request] = waiting.entries().next().value!;
+    waiting.delete(id);
+    try { post(request); }
+    catch (error) { httpCallbacks.delete(id); throw error; }
+  }
+}
 let handler: ((payload: any) => Promise<unknown>) | undefined;
 let initialized = false, booted = false, updated = false, nextId = 0;
 const encode = (value: string, format = 'utf8'): Uint8Array => {
@@ -71,9 +83,32 @@ const cryptoAPI = {
     return encode(result.padStart(blockSize * 2, '0'), 'hex');
   },
 };
+// A hidden Android WebView can stop scheduling page timers even though
+// evaluateJavascript still works. Only IDs and delays cross the sandbox.
+const timers = new Map<string, () => void>();
+function installHostTimeouts() {
+  const clear = root.clearTimeout?.bind(root);
+  let nextTimer = 0;
+  root.setTimeout = (fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+    if (typeof fn !== 'function') throw new TypeError('Expected a timer callback');
+    if (timers.size >= 128) throw new Error('音源定时任务过多');
+    const handle = --nextTimer;
+    const id = String(handle);
+    timers.set(id, () => fn(...args));
+    post({ kind: 'schedule', id, payload: Math.max(1, Math.min(2147483647, Number(ms) || 0)) });
+    return handle;
+  };
+  root.clearTimeout = (handle: number) => {
+    const id = String(handle);
+    if (timers.delete(id)) post({ kind: 'unschedule', id });
+    else clear?.(handle);
+  };
+}
+
 function initialize(payload: any) {
   if (booted) return;
   booted = true;
+  if (payload.hostTimeouts) installHostTimeouts();
   const lx = {
     env: 'mobile', version: '1.2.0', currentScriptInfo: { ...payload.info, rawScript: payload.code },
     EVENT_NAMES: { inited: 'inited', request: 'request', updateAlert: 'updateAlert' },
@@ -89,10 +124,22 @@ function initialize(payload: any) {
     request: (url: string, options: any = {}, callback: any) => {
       if (typeof options === 'function') { callback = options; options = {}; }
       if (typeof callback !== 'function') throw new Error('lx.request requires a callback');
-      if (httpCallbacks.size >= 12) throw new Error('音源同时发起的请求过多');
-      const id = String(++nextId); httpCallbacks.set(id, callback);
-      post({ kind: 'http', id, payload: { url, options } });
-      return () => { httpCallbacks.delete(id); post({ kind: 'cancel-http', id }); };
+      if (waiting.size >= limit) {
+        // This lookup failed. Do not turn backpressure into an uncaught
+        // exception that destroys the source for every subsequent song.
+        post({ kind: 'overloaded' });
+        return () => {};
+      }
+      const id = String(++nextId);
+      const request = { kind: 'http', id, payload: { url, options } };
+      httpCallbacks.set(id, callback);
+      waiting.set(id, request);
+      drain();
+      return () => {
+        if (!httpCallbacks.delete(id)) return;
+        if (!waiting.delete(id)) post({ kind: 'cancel-http', id });
+        drain();
+      };
     },
     utils: { buffer: { from: bytes, bufToString: stringify }, crypto: cryptoAPI },
   };
@@ -103,8 +150,18 @@ root.__lxDispatch = async (message: Message) => {
   try {
     if (message.kind === 'ping' && !booted) post({ kind: 'boot' });
     if (message.kind === 'init') initialize(message.payload);
+    if (message.kind === 'timeout' && message.id) {
+      const run = timers.get(message.id);
+      timers.delete(message.id);
+      run?.();
+    }
+    if (message.kind === 'reset-http') {
+      waiting.clear();
+      httpCallbacks.clear();
+    }
     if (message.kind === 'http-result' && message.id) {
       const cb = httpCallbacks.get(message.id); httpCallbacks.delete(message.id);
+      if (cb) drain();
       if (cb) cb(message.error ? new Error(message.error) : null, message.payload, message.payload?.body);
     }
     if (message.kind === 'request' && message.id) {

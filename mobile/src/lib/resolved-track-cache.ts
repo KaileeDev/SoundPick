@@ -1,3 +1,4 @@
+import { sourceDeadline } from './source-deadline';
 import { stableJSON, Track } from './model';
 
 const TTL = 60_000, LIMIT = 12;
@@ -47,18 +48,18 @@ export class ResolvedTrackCache {
 /** A foreground tap must not wait a full source timeout for an optional refresh.
  * Recheck the original expiry and request generation after waiting. */
 export async function chooseRefreshingURL(fresh: Promise<string>, fallback: () => string | undefined, graceMs = 600) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelTimer: (() => void) | undefined;
   try {
     const result = await Promise.race([
       fresh,
-      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), graceMs); }),
+      new Promise<undefined>(resolve => { cancelTimer = sourceDeadline(() => resolve(undefined), graceMs); }),
     ]);
     if (result !== undefined) return { url: result, refreshed: true };
   } catch (error) {
     const url = fallback();
     if (!url) throw error;
     return { url, refreshed: false };
-  } finally { clearTimeout(timer); }
+  } finally { cancelTimer?.(); }
   const url = fallback();
   return url ? { url, refreshed: false } : { url: await fresh, refreshed: true };
 }

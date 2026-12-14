@@ -15,7 +15,7 @@ export const SourceRuntimeHost = forwardRef<RuntimeHandle, RuntimeProps>(functio
   useImperativeHandle(ref, () => ({ post: message => {
     const json = JSON.stringify(message);
     const tag = target.current;
-    if (sourceBridge && tag != null && (message.kind === 'request' || message.kind === 'http-result')) {
+    if (sourceBridge && tag != null && (message.kind === 'request' || message.kind === 'http-result' || message.kind === 'reset-http' || message.kind === 'timeout')) {
       // Android suspends React view commands in the background. Both legs
       // of a resolution must reach the same isolated WebView without a frame.
       const failed = () => {
