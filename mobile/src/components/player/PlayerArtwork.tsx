@@ -12,6 +12,7 @@ import { isMusicArtworkURL } from '../../lib/music-artwork';
 import { playerCoverChoices } from '../../lib/cover-resolution';
 import { neteaseCoverMetadata, neteaseTrackId } from '../../lib/netease-artwork';
 import { upcomingTrack } from '../../lib/queue';
+import { useForeground } from '../../state/useForeground';
 import { usePlayer } from '../../state/PlayerContext';
 import { compactPalette, FALLBACK_PLAYER_COLOR, playerPalette, PlayerPalette, RGB, sampledPngColor } from '../../lib/player-palette';
 export { transparentColor } from '../../lib/player-palette';
@@ -45,9 +46,11 @@ async function sampleCover(cover: string): Promise<RGB> {
   } finally { context.release(); }
 }
 export function usePlayerPalette(cover: string, enabled: boolean, compact = false): PlayerPalette {
+  const foreground = useForeground();
+  const visible = Platform.OS === 'web' || foreground;
   const { dark } = usePlayerAppearance(), [sample, setSample] = useState<{ cover: string; color: RGB } | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !visible) return;
     let alive = true;
     if (!samples.has(cover)) {
       if (samples.size >= 48) samples.delete(samples.keys().next().value!);
@@ -55,7 +58,7 @@ export function usePlayerPalette(cover: string, enabled: boolean, compact = fals
     }
     void samples.get(cover)!.then(color => { if (alive) setSample({ cover, color }); });
     return () => { alive = false; };
-  }, [cover, enabled]);
+  }, [cover, enabled, visible]);
   const color = sample?.cover === cover ? sample.color : FALLBACK_PLAYER_COLOR;
   return useMemo(() => compact ? compactPalette(color, dark) : playerPalette(color, dark), [color, dark, compact]);
 }
@@ -70,7 +73,9 @@ const WebCoverImage = SvgImage as React.ComponentType<React.ComponentProps<typeo
 
 function useNextArtwork(cover: string) {
   const { current, queue, nextTrackId, mode, playOnce } = usePlayer();
+  const foreground = useForeground();
   const candidate = useMemo(() => {
+    if (!foreground && Platform.OS !== 'web') return '';
     const next = upcomingTrack(queue, current.id, nextTrackId, mode === 'order', playOnce);
     if (!next || next.id === current.id) return '';
     const name = neteaseTrackId(next) ? neteaseCoverMetadata(next) : next.cover;
@@ -80,7 +85,7 @@ function useNextArtwork(cover: string) {
     if (!name.startsWith('https://') || name.length > 2048) return '';
     const kuwo = /^https:\/\/img[1-4]\.kuwo\.cn\/star\/albumcover\/\d{2,4}\//.test(name);
     return kuwo || isMusicArtworkURL(name) ? name : '';
-  }, [current.id, queue, nextTrackId, mode, playOnce, cover]);
+  }, [foreground, current.id, queue, nextTrackId, mode, playOnce, cover]);
   const [prepared, setPrepared] = useState('');
   useEffect(() => {
     if (!candidate) return;
@@ -108,6 +113,10 @@ function ArtworkLayer({ choices, size, radius, svg, visible }: ArtSize & { choic
 // becomes current, so a track change never needs an intermediate thumbnail.
 const ArtworkLayers = React.memo(function ArtworkLayers({ cover, next, ...layout }: ArtSize & { cover: string; next?: string }) {
   const { scale } = useWindowDimensions();
+  const foreground = useForeground();
+  // The system media session owns its own artwork. Release large UI
+  // layers while hidden and decode the current track again on return.
+  if (!foreground && Platform.OS !== 'web') return null;
   const pixels = Math.ceil(layout.size * scale);
   const names = next && next !== cover ? [cover, next] : [cover];
   return <>{names.map((name, i) => {

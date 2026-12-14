@@ -8,7 +8,7 @@ import { queueForPlayback, Segment, shuffleTrack, validSegment } from '../lib/li
 import { useSleepTimer, SleepSetting, SleepTimer } from './useSleepTimer';
 import { nextIndex, Track } from '../lib/model';
 import { PlaybackStorage } from '../lib/playback-storage';
-import { resolveAudio } from '../lib/files';
+import { newId, resolveAudio } from '../lib/files';
 import { storedAudio } from '../lib/audio-files';
 import { canSlowProgress, decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, PlayMode, previousPlayed, pushPlayHistory, RemotePlayback, waitForPlayback, waitingForAudio } from '../lib/playback';
 import { automaticPlaybackPlatforms } from '../lib/preferred-playback';
@@ -24,6 +24,7 @@ import { useSources } from './SourcesContext';
 import { PlaybackLyricsContext, usePlaybackLyrics } from './PlaybackLyrics';
 
 const SNAPSHOT_KEY = 'yinxinle.player.v1';
+const POSITION_KEY = 'yinxinle.player.position.v1';
 const publishColorOsLyrics = Platform.OS === 'android' && Platform.constants.Manufacturer.toLowerCase() === 'oppo';
 type PlayerTab = 'cover' | 'lyrics' | 'queue';
 
@@ -135,9 +136,10 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   const lastSaved = useRef(0), restored = useRef(false);
   const [storage] = useState(() => new PlaybackStorage(
     text => AsyncStorage.setItem(SNAPSHOT_KEY, text),
-    library.setNotice,
+    library.setNotice, undefined,
+    Platform.OS === 'web' ? undefined : { id: newId, write: text => AsyncStorage.setItem(POSITION_KEY, text) },
   ));
-  const save = useCallback(() => {
+  const save = useCallback((periodic = false) => {
     const s = latest.current; if (!s.ready || !snapshotReadable.current) return;
     let position = s.resumePosition;
     if (!s.error && loadedId.current === s.current.id) {
@@ -151,20 +153,25 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       version: 1, currentId: s.current.id, position, mode: s.mode, volume: s.volume, historyIds: s.historyIds,
       ...(s.playOnce && s.mode === 'order' ? { playOnce: true } : {}),
       lastPlayedId: lastPlayedId.current, nextTrackId: priorityNextId.current,
-    });
+    }, periodic);
   }, [player, storage]);
   useEffect(() => {
     if (!library.ready || restored.current) return;
     restored.current = true;
-    void AsyncStorage.getItem(SNAPSHOT_KEY).then(raw => {
+    void Promise.all([
+      AsyncStorage.getItem(SNAPSHOT_KEY),
+      Platform.OS === 'web' ? null : AsyncStorage.getItem(POSITION_KEY).catch(() => null),
+    ]).then(([raw, tick]) => {
       if (!mounted.current) return;
       const library = dependencies.current.library;
       const deleted = new Set(library.library.records.filter(record => record.kind === 'track' && record.deleted).map(record => record.id.slice(6)));
-      const tracks = library.tracks, snapshot = decodePlayerSnapshot(raw, tracks, deleted);
+      const tracks = library.tracks, snapshot = decodePlayerSnapshot(raw, tracks, deleted, tick);
       snapshotReadable.current = raw === null || !!snapshot;
       if (raw !== null && !snapshot) library.setNotice('上次队列无法恢复，选择歌曲后将保存新的播放记录。');
       if (snapshot) {
-        const known = new Map([...(snapshot.queueTracks ?? []), ...tracks].map(track => [track.id, track]));
+        const known = new Map<string, Track>();
+        for (const track of snapshot.queueTracks ?? []) known.set(track.id, track);
+        for (const track of tracks) known.set(track.id, track);
         const current = known.get(snapshot.currentId)!;
         const savedQueue = snapshot.queueIds.flatMap(id => known.get(id) || []);
         const restoredQueue = savedQueue.some(track => sameRecording(track, current)) ? playbackQueue(savedQueue, current) : uniqueRecordings(savedQueue);
@@ -247,7 +254,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   useEffect(() => { save(); }, [current.id, queue, mode, playOnce, volume, ready, historyIds, nextTrackId, status.playing, resumePosition, error, save]);
   useEffect(() => {
     const background = Platform.OS !== 'web' && AppState.currentState === 'background';
-    if (Date.now() - lastSaved.current >= progressSaveInterval(background, status.playing)) save();
+    if (Date.now() - lastSaved.current >= progressSaveInterval(background, status.playing)) save(status.playing);
   }, [status.currentTime, status.playing, save]);
 
   const { sleep, setSleep: scheduleSleep, expire } = useSleepTimer(cancel, library.setNotice);
@@ -355,7 +362,17 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
             objectURL.current = typeof source === 'string' && source.startsWith('blob:') ? source : '';
             eventError.current = null; player.replace(source); player.volume = latest.current.volume;
             setPhase('正在缓冲…');
-            const readStatus = () => ({ ...player.currentStatus, isLoaded: player.isLoaded, error: eventError.current });
+            const readStatus = () => {
+              const liveStatus = player.currentStatus;
+              const sample = { ...liveStatus, isLoaded: player.isLoaded, error: eventError.current || liveStatus.error };
+              // Web derives both status flags from readyState. The transport
+              // can still be running while that flag lags. Require advancing
+              // time in that case, but never count a seek on a paused player.
+              if (Platform.OS === 'web' && player.playing && !sample.playing) {
+                return { ...sample, playing: true, isBuffering: true, timeControlStatus: 'waitingToPlayAtSpecifiedRate' };
+              }
+              return sample;
+            };
             const observe = (check: () => void) => player.addListener('playbackStatusUpdate', check);
             const expected = playbackTrack.source === 'custom' ? playbackTrack.duration : 0;
             await waitForPlayback(readStatus, controller.signal, 'loaded', 12000, expected, observe);
@@ -615,7 +632,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
       const observed = player.currentStatus;
       if (Platform.OS === 'web') inspectClock(observed);
       const sample = Platform.OS === 'web' ? { ...observed, playing: player.playing, isBuffering: !observed.playing } : observed;
-      const result = stallMonitor.current.sample(sample, wantsPlayback.current && !s.loading && !s.error && loadedId.current === s.current.id, Date.now());
+      const result = stallMonitor.current.sample(sample, wantsPlayback.current && !s.loading && !s.error && loadedId.current === s.current.id, performance.now());
       setBuffering(result.buffering);
       if (result.timedOut) handleInterruption('音频缓冲超时，请检查网络后重试。');
     };

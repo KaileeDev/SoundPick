@@ -195,3 +195,35 @@ test('timed sleep uses fewer background ticks but restores precision before expi
   assert.equal(canSlowProgress('active', false, 60000, 1), false);
   assert.equal(canSlowProgress('inactive', false, 60000, 1), false);
 });
+
+test('a paused clock jump and delayed callbacks do not confirm startup', async () => {
+  let emit!: () => void, reads = 0, removed = 0;
+  const state = { isLoaded: true, playing: false, timeControlStatus: 'paused', currentTime: 1 };
+  const pending = waitForPlayback(() => { reads++; return state; }, new AbortController().signal,
+    'playing', 1000, 0, fn => { emit = fn; return { remove: () => { removed++; } }; });
+  state.currentTime = 1.75;
+  emit();
+  assert.equal(removed, 0);
+  state.timeControlStatus = 'playing'; state.playing = true;
+  emit(); await pending; emit();
+  assert.deepEqual([removed, reads], [1, 3]);
+});
+
+test('a lost ready notification still resolves through polling and removes its listener', async () => {
+  let removed = 0, reads = 0;
+  await waitForPlayback(() => ({ isLoaded: ++reads >= 3 }), new AbortController().signal,
+    'loaded', 1200, 0, () => ({ remove: () => { removed++; } }));
+  assert.deepEqual([removed, reads], [1, 3]);
+});
+
+test('unavailable native listener falls back to polling and repeated events cannot postpone timeout', async () => {
+  let reads = 0, removed = 0;
+  await waitForPlayback(() => ({ isLoaded: ++reads === 2 }), new AbortController().signal, 'loaded', 800, 0,
+    () => { throw new Error('unavailable'); });
+  let emit!: () => void;
+  const pending = waitForPlayback(() => ({ isLoaded: false }), new AbortController().signal, 'loaded', 120, 0,
+    fn => { emit = fn; return { remove: () => { removed++; } }; });
+  const interval = setInterval(() => emit(), 15);
+  try { await assert.rejects(pending, /超时/); } finally { clearInterval(interval); }
+  assert.equal(removed, 1);
+});

@@ -2,15 +2,27 @@ import { isId, isRecord, Track, utf8Bytes } from './model';
 export type PlayMode = 'order' | 'repeat' | 'shuffle';
 export type PlayerSnapshot = { version: 1; currentId: string; queueIds: string[]; queueTracks?: Track[]; playOnce?: true; position: number; mode: PlayMode; volume: number; historyIds: string[]; lastPlayedId?: string | null; nextTrackId?: string | null; updatedAt: number };
 export type RemotePlayback = { trackId: string; position: number; queueIds?: string[]; mode?: PlayMode };
-export function decodePlayerSnapshot(raw: string | null, tracks: Track[], deleted: ReadonlySet<string> = new Set()): PlayerSnapshot | null {
+export function decodePlayerSnapshot(raw: string | null, tracks: Track[], deleted: ReadonlySet<string> = new Set(), savedPosition?: string | null): PlayerSnapshot | null {
   if (!raw || raw.length > 16 * 1024 * 1024) return null;
   try {
     if (utf8Bytes(raw) > 16 * 1024 * 1024) return null;
     const s = JSON.parse(raw);
     if (!s || typeof s !== 'object' || Array.isArray(s) || s.queueTracks !== undefined && (!Array.isArray(s.queueTracks) || s.queueTracks.length > 10000)) return null;
     const queueTracks: Track[] = (s.queueTracks ?? []).filter((track: Track) => track && !deleted.has(track.id) && isRecord({ id: `track:${track.id}`, kind: 'track', data: track, updatedAt: 0, deleted: false }));
-    const known = new Set([...tracks, ...queueTracks].filter(track => !deleted.has(track.id)).map(t => t.id));
+    const known = new Set<string>();
+    for (const track of tracks) if (!deleted.has(track.id)) known.add(track.id);
+    for (const track of queueTracks) known.add(track.id);
     if (s.version !== 1 || !isId(s.currentId) || !known.has(s.currentId) || !Array.isArray(s.queueIds) || s.queueIds.length > 10000 || !s.queueIds.every(isId) || !Array.isArray(s.historyIds) || !s.historyIds.every(isId) || !['order', 'repeat', 'shuffle'].includes(s.mode) || !Number.isFinite(s.position) || s.position < 0 || !Number.isFinite(s.volume) || s.volume < 0 || s.volume > 1) return null;
+    if (savedPosition && savedPosition.length <= 512 && typeof s.revision === 'string' && s.revision) {
+      try {
+        const tick = JSON.parse(savedPosition);
+        if (tick?.revision === s.revision && Number.isFinite(tick.position) && tick.position >= 0 &&
+            tick.position <= 86400 && Number.isFinite(tick.updatedAt)) {
+          s.position = tick.position;
+          s.updatedAt = tick.updatedAt;
+        }
+      } catch { /* A corrupt position must not invalidate a complete queue. */ }
+    }
     return { version: 1, currentId: s.currentId, queueIds: [...new Set<string>(s.queueIds)].filter(id => known.has(id)), ...(queueTracks.length ? { queueTracks } : {}), ...(s.playOnce === true && s.mode === 'order' && s.queueIds.includes(s.currentId) ? { playOnce: true } : {}), position: Math.min(s.position, 86400), mode: s.mode, volume: s.volume, historyIds: s.historyIds.filter((id: string) => known.has(id)).slice(-100), lastPlayedId: s.lastPlayedId === undefined ? s.currentId : isId(s.lastPlayedId) && known.has(s.lastPlayedId) ? s.lastPlayedId : null, nextTrackId: isId(s.nextTrackId) && s.nextTrackId !== s.currentId && known.has(s.nextTrackId) && s.queueIds.includes(s.nextTrackId) ? s.nextTrackId : null, updatedAt: Number.isFinite(s.updatedAt) ? s.updatedAt : 0 };
   } catch { return null; }
 }
@@ -64,20 +76,21 @@ type SubscribeStatus = (check: () => void) => { remove: () => void };
 export function waitForPlayback(read: () => PlaybackStatus, signal: AbortSignal, phase: 'loaded' | 'playing',
   timeout = 12000, expectedDuration = 0, subscribe?: SubscribeStatus): Promise<void> {
   return new Promise((resolve, reject) => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const deadline = Date.now() + timeout;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = performance.now() + timeout;
     let lastPosition: number | undefined, advanced = 0;
     let subscription: ReturnType<SubscribeStatus> | undefined, done = false;
     const finish = (error?: Error) => {
       if (done) return;
       done = true;
-      clearInterval(timer);
+      clearTimeout(timer);
       signal.removeEventListener('abort', abort);
       subscription?.remove();
       if (error) reject(error); else resolve();
     };
     const abort = () => finish(abortedPlayback());
     const check = () => {
+      if (done) return;
       try {
         if (signal.aborted) return abort();
         const status = read();
@@ -87,24 +100,35 @@ export function waitForPlayback(read: () => PlaybackStatus, signal: AbortSignal,
         if (Number.isFinite(status.currentTime)) {
           const position = status.currentTime!;
           const delta = lastPosition === undefined ? 0 : position - lastPosition;
-          if (delta > 0 && delta <= 2) advanced += delta;
+          // A seek, replay or stale paused sample must not prove playback.
+          if (status.playing === false || status.timeControlStatus === 'paused' || delta < 0 || delta > 2) advanced = 0;
+          else if (delta > 0) advanced += delta;
           lastPosition = position;
         }
         const durationKnown = expectedDuration < 90 || Number.isFinite(status.duration) && status.duration! > 0;
-        if (status.isLoaded && durationKnown && (phase === 'loaded' || (status.playing && !status.isBuffering) || advanced >= .15)) return finish();
-        if (Date.now() >= deadline) finish(new Error('音频缓冲超时，请检查网络后重试。'));
+        if (status.isLoaded && durationKnown && (phase === 'loaded' || (status.timeControlStatus !== 'paused' && ((status.playing && !status.isBuffering) || advanced >= .15)))) return finish();
+        if (performance.now() >= deadline) finish(new Error('音频缓冲超时，请检查网络后重试。'));
       } catch (e) { finish(e instanceof Error ? e : new Error('无法读取播放状态。')); }
     };
     check();
     if (done) return;
     signal.addEventListener('abort', abort, { once: true });
-    // Android may suspend JS timers while audio events are still delivered.
-    // Retain polling for deadlines and engines that omit a ready event.
-    timer = setInterval(check, 100);
+    // Native events remain immediate. When they are available, back off
+    // redundant probes while waiting for a slow source. Never slide the deadline.
     try {
       subscription = subscribe?.(check);
       if (done) subscription?.remove();
-    } catch { /* Polling remains available if the native listener is unavailable. */ }
+    } catch { /* Some engines only support polling. */ }
+    let delay = 100;
+    const schedule = () => {
+      if (done) return;
+      timer = setTimeout(() => {
+        check();
+        if (subscription) delay = Math.min(500, delay * 2);
+        schedule();
+      }, Math.max(1, Math.min(delay, deadline - performance.now())));
+    };
+    schedule();
   });
 }
 

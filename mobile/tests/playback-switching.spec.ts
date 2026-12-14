@@ -184,8 +184,10 @@ test('a stalled stream retries once from the last advancing position and stops a
   });
   await expect(bar.getByTestId('playback-feedback')).toContainText('缓冲中');
   await page.evaluate(() => {
-    const now = Date.now;
-    Date.now = () => now() + 9000;
+    // Advance the same monotonic clock used by the stall monitor.
+    // A wall-clock adjustment alone must not restart the transport.
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 9000;
   });
   await expect.poll(() => page.evaluate(() => (window as any).__switchAudios.length)).toBe(count + 1);
   await expect.poll(() => page.evaluate(() => (window as any).__switchAudios.at(-1).currentTime)).toBeGreaterThan(14);
