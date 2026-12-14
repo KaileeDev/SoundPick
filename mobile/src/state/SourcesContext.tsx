@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SourceSession, SourceSessionHandle } from '../components/source-runtime/SourceSession';
-import { pickSource, readSources, SourceStore, writeSources } from '../lib/source-storage';
-import { selectSourceQuality, SourceDefinitions, SourceScript, SourceStatus } from '../lib/sources';
+import { mergeSourceArchive } from '../lib/source-archive';
+import { pickSourceArchive, pickSource, readSources, SourceStore, writeSources } from '../lib/source-storage';
+import { SOURCE_COUNT_LIMIT, selectSourceQuality, SourceDefinitions, SourceScript, SourceStatus } from '../lib/sources';
 import { downloadSource } from '../lib/source-download';
 import { decodeChecks, safeSourceMessage, SourceCheck, SourceStage } from '../lib/source-diagnostics';
 import { Track } from '../lib/model';
@@ -83,9 +84,20 @@ export function SourcesProvider({ children }: React.PropsWithChildren) {
   }, [cancelResolve]);
   const insert = (data: SourceStore, script: SourceScript): SourceStore => {
     const exists = data.scripts.some(s => s.id === script.id);
-    if (!exists && data.scripts.length >= 10) throw new Error('最多保存 10 个音源，请先移除不需要的音源。');
+    if (!exists && data.scripts.length >= SOURCE_COUNT_LIMIT) throw new Error('最多保存 ' + SOURCE_COUNT_LIMIT + ' 个音源，请先移除不需要的音源。');
     return { ...data, scripts: exists ? data.scripts.map(s => s.id === script.id ? { ...s, originURL: script.originURL || s.originURL } : s) : [...data.scripts, script], activeId: script.id };
   };
+  const importArchive = useCallback(async () => {
+    let message = '';
+    const saved = await change(async data => {
+      const bytes = await pickSourceArchive();
+      if (!bytes) return null;
+      const result = mergeSourceArchive(data.scripts, bytes);
+      message = '新增 ' + result.added + ' 个，跳过重复 ' + result.duplicates + ' 个，无效 ' + result.invalid + ' 个。当前音源未变。';
+      return { ...data, scripts: result.scripts };
+    }, false);
+    return saved ? message : '';
+  }, [change]);
   const importFile = useCallback(async () => { await change(async data => { const script = await pickSource(); return script ? insert(data, script) : null; }, true); }, [change]);
   const importURL = useCallback((url: string) => change(async data => insert(data, await downloadSource(url)), true), [change]);
   const enable = useCallback(async (id: string | null) => { await change(data => {
@@ -214,7 +226,7 @@ export function SourcesProvider({ children }: React.PropsWithChildren) {
     const quality = selectSourceQuality(definition.qualitys, store.quality, track.musicInfo);
     return { url: await session.current.resolve(track, store.quality, false), quality, sourceId: active.id, sourceName: active.name, platform: track.platform! };
   }, [active, status, definitions, store.quality]);
-  return <SourceContext.Provider value={{ scripts: store.scripts, active, status, definitions, error, update, busy, ready, quality: store.quality, checks, pendingUpdate, previous: store.previous || {}, importFile, importURL, checkUpdate, applyUpdate, dismissUpdate, rollback, enable, remove, retry, setQuality, resolveTrack, resolveTrackDetails, matchPlaybackTrack, invalidateResolvedTrack, prefetchTrack, resolveDownload, reportCheck, cancelResolve }}>
+  return <SourceContext.Provider value={{ scripts: store.scripts, active, status, definitions, error, update, busy, ready, quality: store.quality, checks, pendingUpdate, previous: store.previous || {}, importArchive, importFile, importURL, checkUpdate, applyUpdate, dismissUpdate, rollback, enable, remove, retry, setQuality, resolveTrack, resolveTrackDetails, matchPlaybackTrack, invalidateResolvedTrack, prefetchTrack, resolveDownload, reportCheck, cancelResolve }}>
     {children}
     {ready && active && status !== 'error' && <SourceSession key={`${active.id}:${revision}`} ref={session} script={active} onReady={onReady} onFailure={onFailure} onUpdate={setUpdate} />}
   </SourceContext.Provider>;

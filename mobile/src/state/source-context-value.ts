@@ -10,6 +10,7 @@ type Sources = {
   scripts: SourceScript[]; active: SourceScript | undefined; status: SourceStatus; definitions: SourceDefinitions;
   error: string; update: string; busy: boolean; ready: boolean; quality: string; checks: SourceCheck[];
   pendingUpdate: Update | null; previous: Record<string, SourceScript>;
+  importArchive: () => Promise<string>;
   importFile: () => Promise<void>; importURL: (url: string) => Promise<boolean>;
   enable: (id: string | null) => Promise<void>; remove: (id: string) => Promise<void>; retry: () => void;
   checkUpdate: (id: string, url: string) => Promise<boolean>; applyUpdate: () => Promise<boolean>; dismissUpdate: () => void; rollback: (id: string) => Promise<void>;

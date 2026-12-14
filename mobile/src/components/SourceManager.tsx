@@ -5,7 +5,7 @@ import { Check, FileCode2, Plus, Power, RefreshCw, Trash2, AudioLines, ArrowUpRi
 import { router } from 'expo-router';
 import { updateSearchPreferences } from '../lib/search-store';
 import { useSources } from '../state/SourcesContext';
-import { platformNames, qualities, SourceScript } from '../lib/sources';
+import { SOURCE_COUNT_LIMIT, platformNames, qualities, SourceScript } from '../lib/sources';
 import { Button, Field, IconButton, Label, Sheet } from './ui';
 import { stageNames } from '../lib/source-diagnostics';
 import { sourceUpdateURL } from '../lib/source-download';
@@ -14,6 +14,7 @@ export const qualityNames: Record<string, string> = { '128k': '标准', '320k': 
 export function SourceManager() {
   const { colors, ui } = useTheme();
   const source = useSources(), [removing, setRemoving] = useState<SourceScript | null>(null);
+  const [summary, setSummary] = useState('');
   const [linkForm, setLinkForm] = useState<'import' | SourceScript | null>(null), [url, setURL] = useState('');
   const [details, setDetails] = useState<SourceScript | null>(null);
   const openLink = (script: 'import' | SourceScript) => {
@@ -40,8 +41,9 @@ export function SourceManager() {
   };
   const preview = linkForm && linkForm !== 'import' && source.pendingUpdate?.previous.id === linkForm.id ? source.pendingUpdate : null;
   return <View style={{ gap: 18, marginBottom: 32 }}>
-    <View style={[ui.row, { gap: 12, flexWrap: 'wrap', justifyContent: 'space-between' }]}><View style={{ gap: 6 }}><Label accessibilityRole="header" style={ui.sectionTitle}>自定义音源</Label><Label style={ui.muted}>导入洛雪 .js 音源，开始搜索和听歌。</Label></View><View style={[ui.row, { gap: 8, flexWrap: 'wrap' }]}><Button icon={Plus} onPress={() => void source.importFile()} disabled={!source.ready} loading={source.busy}>导入 .js 音源</Button><Button icon={Link} variant="secondary" onPress={() => openLink('import')} disabled={!source.ready || source.busy}>链接导入</Button></View></View>
-    {!source.scripts.length && <View style={{ backgroundColor: colors.canvas, borderRadius: 16, padding: 24, gap: 12 }}><View style={[ui.row, { gap: 12 }]}><FileCode2 color={colors.blue} size={26} strokeWidth={1.5} /><Label style={{ fontWeight: '600' }}>把喜欢的音源带进来</Label></View><Label style={ui.muted}>选择设备中的 .js 文件，导入后自动启用。歌曲搜索与播放会使用当前音源。</Label></View>}
+    <View style={[ui.row, { gap: 12, flexWrap: 'wrap', justifyContent: 'space-between' }]}><View style={{ gap: 6 }}><Label accessibilityRole="header" style={ui.sectionTitle}>自定义音源</Label><Label style={ui.muted}>已保存 {source.scripts.length} / {SOURCE_COUNT_LIMIT} 个。ZIP 批量导入保留同名音源，不自动启用。</Label></View><View style={[ui.row, { gap: 8, flexWrap: 'wrap' }]}><Button icon={Plus} onPress={() => void source.importFile()} disabled={!source.ready} loading={source.busy}>导入 .js 音源</Button><Button variant="secondary" disabled={!source.ready || source.busy} onPress={async () => { setSummary(''); setSummary(await source.importArchive()); }}>导入 ZIP</Button><Button icon={Link} variant="secondary" onPress={() => openLink('import')} disabled={!source.ready || source.busy}>链接导入</Button></View></View>
+    {!!summary && <Label accessibilityLiveRegion="polite" style={ui.muted}>{summary}</Label>}
+    {!source.scripts.length && <View style={{ backgroundColor: colors.canvas, borderRadius: 16, padding: 24, gap: 12 }}><View style={[ui.row, { gap: 12 }]}><FileCode2 color={colors.blue} size={26} strokeWidth={1.5} /><Label style={{ fontWeight: '600' }}>把喜欢的音源带进来</Label></View><Label style={ui.muted}>单独导入 .js 文件后自动启用。歌曲搜索与播放会使用当前音源。</Label></View>}
     {source.scripts.map(script => {
       const active = source.active?.id === script.id;
       const color = active && source.status === 'ready' ? colors.green : active && source.status === 'error' ? colors.red : colors.muted;

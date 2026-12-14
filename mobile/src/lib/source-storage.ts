@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMIT } from './source-archive';
 import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -50,4 +51,14 @@ export async function pickSource(): Promise<SourceScript | null> {
   if ((asset.size ?? 0) > SOURCE_LIMIT) throw new Error('音源文件不能超过 2 MB。');
   const code = Platform.OS === 'web' ? asset.file ? await asset.file.text() : await (await fetch(asset.uri)).text() : await new File(asset.uri).text();
   return parseSource(code, asset.name);
+}
+
+export async function pickSourceArchive() {
+  const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+  if (result.canceled) return null;
+  const asset = result.assets[0];
+  if (!/\.zip$/i.test(asset.name) || (asset.size ?? 0) > ARCHIVE_LIMIT) throw new Error('请选择不超过 12 MB 的 ZIP 音源包。');
+  return Platform.OS === 'web'
+    ? new Uint8Array(await (asset.file ?? await (await fetch(asset.uri)).blob()).arrayBuffer())
+    : new File(asset.uri).bytes();
 }

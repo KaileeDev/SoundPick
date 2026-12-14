@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { utf8Bytes } from './model';
 
+export const SOURCE_COUNT_LIMIT = 50;
 export const SOURCE_LIMIT = 2 * 1024 * 1024;
 export const platformNames: Record<string, string> = { kw: '酷我音乐', kg: '酷狗音乐', tx: 'QQ 音乐', wy: '网易云音乐', mg: '咪咕音乐', local: '本地音乐' };
 export const qualities = ['128k', '320k', 'flac', 'flac24bit'] as const;
@@ -51,7 +52,7 @@ export function validateDefinitions(input: unknown): SourceDefinitions {
 export function decodeStoredSources(raw: string | null): { scripts: SourceScript[]; activeId: string | null } {
   if (!raw) return { scripts: [], activeId: null };
   const parsed = JSON.parse(raw);
-  if (parsed.version !== 1 || !Array.isArray(parsed.scripts) || parsed.scripts.length > 10) throw new Error('音源存储格式无效');
+  if (parsed.version !== 1 || !Array.isArray(parsed.scripts) || parsed.scripts.length > SOURCE_COUNT_LIMIT) throw new Error('音源存储格式无效');
   const scripts = parsed.scripts.map((s: SourceScript) => {
     if (!s || typeof s.code !== 'string') throw new Error('音源文件已损坏');
     const script = parseSource(s.code, 'source.js');
