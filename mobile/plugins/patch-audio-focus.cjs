@@ -128,9 +128,7 @@ module.exports = function patchAudioFocus(files, replace) {
   }
 
   private fun canResumeOutput(): Boolean {
-    val previous = lastMediaOutput ?: return true
-    if (!previous.headset && !previous.wireless) return true
-    return SoundPickRoute.safeSwitch(previous, mediaOutput())
+    return SoundPickRoute.mayResume(lastMediaOutput, mediaOutput(), Build.VERSION.SDK_INT >= 33)
   }
 
   private fun monitoredOutput(device: android.media.AudioDeviceInfo) =
@@ -164,6 +162,26 @@ module.exports = function patchAudioFocus(files, replace) {
   private val ringerModeReceiver = RingerModeReceiver {`, 1, 'audio route loss');
   moduleSource = replace(moduleSource, '\n    val focusResult = requestAudioFocus()',
     '\n    lastMediaOutput = mediaOutput()\n    val focusResult = requestAudioFocus()', 1, 'capture media output');
+  moduleSource = replace(moduleSource, '      when (focusChange) {',
+    `      if ((focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+          focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) &&
+          players.values.none { it.isPaused } && players.values.any { it.hasActivePlaybackIntent() }) {
+        lastMediaOutput = SoundPickRoute.atInterruption(lastMediaOutput, mediaOutput())
+      }
+      when (focusChange) {`, 1, 'snapshot on transient loss');
+  moduleSource = replace(moduleSource, `        AudioManager.AUDIOFOCUS_LOSS -> {
+          releaseAudioFocus()
+          allPlayables.forEach { playable ->
+            playable.isPaused = false
+            playable.pause()
+          }`, `        AudioManager.AUDIOFOCUS_LOSS -> {
+          releaseAudioFocus()
+          allPlayables.forEach { playable ->
+            val interrupted = playable.shouldResumeAfterFocus()
+            playable.isPaused = false
+            playable.pause()
+            if (interrupted) (playable as? BaseAudioPlayer)?.notifyInterruption()
+          }`, 1, 'permanent focus loss cancels pending startup');
   moduleSource = replace(moduleSource, '        AudioManager.AUDIOFOCUS_GAIN -> {',
     `        AudioManager.AUDIOFOCUS_GAIN -> {
           if (players.values.any { it.isPaused } && !canResumeOutput()) {

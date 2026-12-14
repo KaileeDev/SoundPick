@@ -17,7 +17,7 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
   let moduleText = await fs.readFile(moduleFile, 'utf8');
   let player = await fs.readFile(playerFile, 'utf8');
   player = patch(player, '  var wasPlaying = false', '  let soundPickIntent = SoundPickInterruption()\n  private var soundPickEconomy = false\n  var wasPlaying = false');
-  player = patch(player, '  func play(at rate: Float) {', '  func play(at rate: Float) {\n    soundPickIntent.request()');
+  player = patch(player, '  func play(at rate: Float) {', '  func play(at rate: Float) {\n    soundPickIntent.request(outputs: SoundPickInterruption.currentOutputs())');
   for (const declaration of ['func pause()', 'func replaceWithPreloadedItem(_ item: AVPlayerItem?)',
     'func replaceCurrentSource(source: AudioSource?)', 'public override func sharedObjectWillRelease()']) {
     player = patch(player, '  ' + declaration + ' {', '  ' + declaration + ' {\n    soundPickIntent.cancel()');
@@ -28,7 +28,7 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
     '      Function("pause") { player in\n        player.pause()');
   moduleText = patch(moduleText, '      if playable.isPlaying {\n        interruptedPlayers.insert(playable.id)',
     `      if let player = playable as? AudioPlayer, interruptionMode == .doNotMix {
-        if player.soundPickIntent.begin() {
+        if player.soundPickIntent.begin(outputs: SoundPickInterruption.currentOutputs()) {
           player.ref.pause()
           player.updateStatus(with: ["soundPickInterrupted": true, "playing": false])
         }
@@ -48,7 +48,7 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
       for (id, token) in pending {
         guard let player = self.registry.allPlayers[id] else { continue }
         let permitted = active && options.contains(.shouldResume) && player.ref.currentItem?.status == .readyToPlay
-        player.soundPickIntent.finish(token, allowed: permitted) { player.resumePlayback() }
+        player.soundPickIntent.finish(token, allowed: permitted, outputs: SoundPickInterruption.currentOutputs()) { player.resumePlayback() }
       }
       if active && options.contains(.shouldResume) {`);
   moduleText = patch(moduleText, '    case .oldDeviceUnavailable:\n      pauseAllPlayers()',

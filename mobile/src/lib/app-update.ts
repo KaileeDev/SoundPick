@@ -35,10 +35,84 @@ export function selectRelease(data: unknown, installed: string, target: keyof ty
   return result;
 }
 
-export async function checkRelease(installed: string, target: keyof typeof packages, signal: AbortSignal) {
+type Target = keyof typeof packages;
+type Release = NonNullable<ReturnType<typeof selectRelease>>;
+
+// Distinguish a completed check (including "up to date") from an unavailable
+// response. Never poll a valid manifest, permission error or rate limit.
+async function requestRelease(installed: string, target: Target, signal: AbortSignal) {
   try {
     const response = await fetch(releasesApi, { signal, credentials: 'omit' });
-    if (response.ok) return selectRelease(await response.json(), installed, target);
-  } catch { /* Offline startup and cancellation are silent. */ }
-  return null;
+    if (!response.ok) {
+      if (response.headers?.get('retry-after')) return null;
+      return response.status === 408 || response.status >= 500 ? undefined : null;
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? selectRelease(data, installed, target) : undefined;
+  } catch { return undefined; }
+}
+
+export async function checkRelease(installed: string, target: Target, signal: AbortSignal) {
+  return (await requestRelease(installed, target, signal)) ?? null;
+}
+
+export function startupRelease(installed: string, target: Target, show: (release: Release) => void) {
+  const backoff = [2000, 8000];
+  let visible = false, done = false, attempts = 0, due = 0;
+  let pending: Release | undefined;
+  let active: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function advance() {
+    clearTimeout(timer);
+    if (done || !visible || active) return;
+    if (pending) {
+      done = true;
+      show(pending);
+      return;
+    }
+    const wait = due - Date.now();
+    if (wait > 0) {
+      timer = setTimeout(advance, Math.min(wait, backoff[backoff.length - 1]));
+      return;
+    }
+
+    const request = new AbortController();
+    active = request;
+    const settle = (result: Release | null | undefined) => {
+      // Some transports still resolve after cancellation. Only the owner
+      // of the current request may publish or schedule a retry.
+      if (active !== request || done) return;
+      clearTimeout(timeout);
+      active = undefined;
+      if (result === null) { done = true; return; }
+      if (result) pending = result;
+      else if (attempts < backoff.length) due = Date.now() + backoff[attempts++];
+      else { done = true; return; }
+      advance();
+    };
+    const timeout = setTimeout(() => {
+      request.abort();
+      settle(undefined);
+    }, 10000);
+    timer = timeout;
+    void requestRelease(installed, target, request.signal).then(settle);
+  }
+
+  return {
+    visibility(isActive: boolean) {
+      if (visible === isActive || done) return;
+      visible = isActive;
+      // Keep the deadline for an in-flight request. A successful response
+      // received while hidden waits for the next active event.
+      if (!active) advance();
+    },
+    dispose() {
+      done = true;
+      clearTimeout(timer);
+      active?.abort();
+      active = undefined;
+      pending = undefined;
+    },
+  };
 }

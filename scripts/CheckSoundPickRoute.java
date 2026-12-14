@@ -17,6 +17,18 @@ final class CheckSoundPickRoute {
         check(SoundPickRoute.stopOnRemoval(bt, output, true, true, true));
         check(SoundPickRoute.stopOnRemoval(wired, output, true, false, true));
       }
+      check(SoundPickRoute.atInterruption(speaker, bt) == bt);
+      check(SoundPickRoute.atInterruption(bt, speaker) == bt);
+      check(SoundPickRoute.atInterruption(bt, car) == bt);
+      check(SoundPickRoute.atInterruption(null, wired) == wired);
+      check(SoundPickRoute.mayResume(bt, bt, true));
+      check(SoundPickRoute.mayResume(bt, wired, true));
+      check(SoundPickRoute.mayResume(speaker, speaker, true));
+      check(!SoundPickRoute.mayResume(speaker, car, true));
+      check(!SoundPickRoute.mayResume(null, speaker, true));
+      check(!SoundPickRoute.mayResume(bt, null, true));
+      check(!SoundPickRoute.mayResume(bt, car, true));
+      check(SoundPickRoute.mayResume(null, null, false));
       check(SoundPickRoute.safeSwitch(bt, bt));
       check(SoundPickRoute.safeSwitch(bt, wired));
       check(!SoundPickRoute.stopOnRemoval(bt, wired, true, true, true));

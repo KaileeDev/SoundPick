@@ -58,7 +58,7 @@ final class LegacyAudioEngine: NSObject {
       guard let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
         let kind = AVAudioSession.InterruptionType(rawValue: raw), let self = self else { return }
       if kind == .began {
-        for state in self.players.values where state.interruption.begin() {
+        for state in self.players.values where state.interruption.begin(outputs: SoundPickInterruption.currentOutputs()) {
           state.wantsPlayback = false
           state.player.pause()
           self.emit(state, interrupted: true)
@@ -69,7 +69,7 @@ final class LegacyAudioEngine: NSObject {
         for state in self.players.values {
           guard let ticket = state.interruption.ticket else { continue }
           state.interruption.finish(ticket, allowed: allowed && state.error == nil && !state.didJustFinish &&
-            state.player.currentItem?.status == .readyToPlay) { self.play(id: state.id) }
+            state.player.currentItem?.status == .readyToPlay, outputs: SoundPickInterruption.currentOutputs()) { self.play(id: state.id) }
         }
       }
     })
@@ -171,7 +171,7 @@ final class LegacyAudioEngine: NSObject {
       state.wantsPlayback = true
       do { try self.activateSession() }
       catch { state.wantsPlayback = false; state.error = error.localizedDescription; self.emit(state); return }
-      state.interruption.request()
+      state.interruption.request(outputs: SoundPickInterruption.currentOutputs())
       let wasFinished = state.didJustFinish
       state.didJustFinish = false
       if wasFinished {

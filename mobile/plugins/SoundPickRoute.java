@@ -22,6 +22,20 @@ final class SoundPickRoute {
       && previous.headset == next.headset;
   }
 
+  // Devices can be rerouted without being unplugged. Snapshot a newly
+  // selected private output on focus loss, but never downgrade an earlier
+  // private route to the temporary call speaker.
+  static SoundPickRoute atInterruption(SoundPickRoute previous, SoundPickRoute current) {
+    if (previous != null && (previous.headset || previous.wireless)) return previous;
+    if (current != null && (current.headset || current.wireless)) return current;
+    return previous;
+  }
+
+  static boolean mayResume(SoundPickRoute previous, SoundPickRoute next, boolean supportsPrediction) {
+    if (!supportsPrediction) return true; // Removal and noisy callbacks guard older Android.
+    return safeSwitch(previous, next);
+  }
+
   static boolean stopOnRemoval(SoundPickRoute previous, SoundPickRoute next,
       boolean removedPrevious, boolean playing, boolean anyHeadphonesLeft) {
     if (removedPrevious) return next == null || !next.headset || next.id == previous.id;

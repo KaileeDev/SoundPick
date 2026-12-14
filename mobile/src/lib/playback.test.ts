@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, previousPlayed, pushPlayHistory, waitForPlayback } from './playback';
+import { canSlowProgress, decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, previousPlayed, pushPlayHistory, waitForPlayback } from './playback';
 import { Track } from './model';
 const tracks: Track[] = ['a', 'b', 'c'].map(id => ({ id, title: id, artist: '', album: '', duration: 48, source: 'demo', cover: 'coast' }));
 test('playback restoration preserves queue/order/progress and discards missing tracks and corrupt state', () => {
@@ -180,4 +180,18 @@ test('twelve simulated hours of background progress retain freeze detection afte
   for (const dt of [0, 2000, 4000]) assert.equal(clock.frozen(sample, now + dt), false);
   assert.equal(clock.frozen(sample, now + 6000), true);
   assert.equal(clock.frozen({ ...sample, playing: false }, now + 8000), false);
+});
+
+test('timed sleep uses fewer background ticks but restores precision before expiry', () => {
+  for (const duration of [900000, 1800000, 3600000]) {
+    let ticks = 0;
+    for (let ms = 0; ms < duration; ticks++) ms += canSlowProgress('background', false, duration, ms) ? 2000 : 500;
+    assert.equal(ticks, (duration - 12000) / 2000 + 24);
+    assert.equal(canSlowProgress('background', false, duration, duration - 12000), false);
+    assert.equal(canSlowProgress('background', false, duration, duration), false);
+  }
+  assert.equal(canSlowProgress('background', false, null, 1), true);
+  assert.equal(canSlowProgress('background', true, null, 1), false);
+  assert.equal(canSlowProgress('active', false, 60000, 1), false);
+  assert.equal(canSlowProgress('inactive', false, 60000, 1), false);
 });

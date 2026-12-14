@@ -7,19 +7,28 @@ final class SoundPickInterruption {
   private enum Intent { case stopped, playing, interrupted(UUID) }
   private var intent = Intent.stopped
 
-  func request() {
+  private var mediaOutputs: [Output] = []
+
+  func request(outputs: [Output]) {
     lock.lock(); defer { lock.unlock() }
+    mediaOutputs = outputs
     intent = .playing
   }
 
   func cancel() {
     lock.lock(); defer { lock.unlock() }
+    mediaOutputs.removeAll()
     intent = .stopped
   }
 
-  @discardableResult func begin() -> Bool {
+  @discardableResult func begin(outputs: [Output]) -> Bool {
     lock.lock(); defer { lock.unlock() }
     if case .stopped = intent { return false }
+    // The call may already have taken the route. A temporary speaker or a
+    // second interruption must not replace the earlier headphone snapshot.
+    if case .playing = intent, mediaOutputs == [.speaker], !outputs.isEmpty {
+      mediaOutputs = outputs
+    }
     intent = .interrupted(UUID())
     return true
   }
@@ -32,11 +41,18 @@ final class SoundPickInterruption {
 
   // The session may reactivate asynchronously. Pause, route loss, replacing
   // a track or a second interruption must supersede a pending callback.
-  func finish(_ token: UUID, allowed: Bool, resume: () -> Void) {
+  func finish(_ token: UUID, allowed: Bool, outputs: [Output], resume: () -> Void) {
     lock.lock(); defer { lock.unlock() }
     guard case .interrupted(let current) = intent, current == token else { return }
-    intent = allowed ? .playing : .stopped
-    if allowed { resume() }
+    let unchangedSpeaker = mediaOutputs == [.speaker] && outputs == [.speaker]
+    guard allowed && (unchangedSpeaker || !Self.shouldStopOnRemoval(previous: mediaOutputs, outputs: outputs)) else {
+      mediaOutputs.removeAll()
+      intent = .stopped
+      return
+    }
+    mediaOutputs = outputs
+    intent = .playing
+    resume()
   }
 }
 
@@ -50,7 +66,7 @@ enum SoundPickClock {
 
 extension SoundPickInterruption {
   enum Output: Equatable {
-    case headphones, wireless(String), other
+    case headphones, wireless(String), speaker, other
   }
 
   static func shouldStopOnRemoval(previous: [Output], outputs: [Output]) -> Bool {
@@ -58,7 +74,7 @@ extension SoundPickInterruption {
     switch output {
     case .headphones: return false
     case .wireless(let id): return id.isEmpty || previous != [output]
-    case .other: return true
+    case .speaker, .other: return true
     }
   }
 }
@@ -69,18 +85,21 @@ import AVFoundation
 extension SoundPickInterruption {
   private static func output(_ port: AVAudioSessionPortDescription) -> Output {
     switch port.portType {
+    case .builtInSpeaker: return .speaker
     case .headphones: return .headphones
     case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return .wireless(port.uid)
     default: return .other
     }
   }
 
-  // A2DP also includes cars and speakers. Compare only in memory, in this
-  // notification. Never infer privacy from a device name or persist its UID.
+  // Compare wireless identifiers in memory only for the current play intent.
+  static func currentOutputs() -> [Output] {
+    AVAudioSession.sharedInstance().currentRoute.outputs.map(output)
+  }
   static func lostPrivateOutput(_ notification: Notification) -> Bool {
     let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
     return shouldStopOnRemoval(previous: previous?.outputs.map(output) ?? [],
-      outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(output))
+      outputs: currentOutputs())
   }
 }
 #endif

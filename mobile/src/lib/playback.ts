@@ -143,3 +143,9 @@ export class PlayingClock {
 export function progressSaveInterval(background: boolean, playing: boolean) {
   return background && playing ? 10000 : 5000;
 }
+
+// A timed sleep may last an hour. Use normal native progress resolution
+// only near its deadline. Expiry itself is still checked on every event.
+export function canSlowProgress(state: string, precise: boolean, deadline: number | null, now: number) {
+  return state === 'background' && !precise && (deadline === null || deadline - now > 12000);
+}

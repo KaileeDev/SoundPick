@@ -21,36 +21,59 @@ import Foundation
     let state = SoundPickInterruption()
     var count = 0
     func resume() { count += 1 }
-    precondition(!state.begin() && state.ticket == nil)
-    state.request()
-    precondition(state.begin())
+    precondition(!state.begin(outputs: [.speaker]) && state.ticket == nil)
+    state.request(outputs: [.speaker])
+    precondition(state.begin(outputs: [.speaker]))
     let permitted = state.ticket!
-    state.finish(permitted, allowed: true, resume: resume)
-    state.finish(permitted, allowed: true, resume: resume)
+    state.finish(permitted, allowed: true, outputs: [.speaker], resume: resume)
+    state.finish(permitted, allowed: true, outputs: [.speaker], resume: resume)
     precondition(count == 1 && state.ticket == nil)
-    state.begin()
+    state.begin(outputs: [.speaker])
     let denied = state.ticket!
-    state.finish(denied, allowed: false, resume: resume)
-    state.finish(denied, allowed: true, resume: resume)
-    precondition(count == 1 && !state.begin())
+    state.finish(denied, allowed: false, outputs: [.speaker], resume: resume)
+    state.finish(denied, allowed: true, outputs: [.speaker], resume: resume)
+    precondition(count == 1 && !state.begin(outputs: [.speaker]))
     for _ in 0..<10_000 {
-      state.request()
-      state.begin()
+      state.request(outputs: [.speaker])
+      state.begin(outputs: [.speaker])
       let interrupted = state.ticket!
       state.cancel()
-      state.finish(interrupted, allowed: true, resume: resume)
+      state.finish(interrupted, allowed: true, outputs: [.speaker], resume: resume)
       precondition(count == 1)
-      state.request()
-      state.begin()
+      state.request(outputs: [.speaker])
+      state.begin(outputs: [.speaker])
       let first = state.ticket!
-      state.begin()
+      state.begin(outputs: [.speaker])
       let second = state.ticket!
-      state.finish(first, allowed: true, resume: resume)
+      state.finish(first, allowed: true, outputs: [.speaker], resume: resume)
       precondition(state.ticket == second && count == 1)
-      state.request()
-      state.finish(second, allowed: true, resume: resume)
+      state.request(outputs: [.speaker])
+      state.finish(second, allowed: true, outputs: [.speaker], resume: resume)
       precondition(count == 1)
     }
+    // No route notification arrives during the call. A system resume grant
+    // must still be checked against the actual output at completion.
+    for end: [Output] in [[], [.other], [.speaker], [.wireless("car")], [bt, .speaker]] {
+      state.request(outputs: [bt])
+      state.begin(outputs: [.speaker])
+      state.begin(outputs: [.speaker])
+      state.finish(state.ticket!, allowed: true, outputs: end, resume: resume)
+      precondition(count == 1 && state.ticket == nil)
+    }
+    state.request(outputs: [.speaker])
+    state.begin(outputs: [bt])
+    state.finish(state.ticket!, allowed: true, outputs: [.speaker], resume: resume)
+    precondition(count == 1)
+    for end: [Output] in [[bt], [.headphones]] {
+      state.request(outputs: [bt])
+      state.begin(outputs: [])
+      state.finish(state.ticket!, allowed: true, outputs: end, resume: resume)
+    }
+    state.request(outputs: [.speaker])
+    state.begin(outputs: [])
+    state.finish(state.ticket!, allowed: true, outputs: [.speaker], resume: resume)
+    precondition(count == 4)
+    print("PASS route recheck at resume, silent substitution, overlapping interruption and stable headphones")
     print("PASS idle, resume once, denied, cancel, repeated interruption, replacement (10000 cycles)")
   }
 }

@@ -10,7 +10,7 @@ import { nextIndex, Track } from '../lib/model';
 import { PlaybackStorage } from '../lib/playback-storage';
 import { resolveAudio } from '../lib/files';
 import { storedAudio } from '../lib/audio-files';
-import { decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, PlayMode, previousPlayed, pushPlayHistory, RemotePlayback, waitForPlayback, waitingForAudio } from '../lib/playback';
+import { canSlowProgress, decodePlayerSnapshot, incompleteAudioError, IncompleteAudioError, PlaybackStallMonitor, PlayingClock, progressSaveInterval, PlayMode, previousPlayed, pushPlayHistory, RemotePlayback, waitForPlayback, waitingForAudio } from '../lib/playback';
 import { automaticPlaybackPlatforms } from '../lib/preferred-playback';
 import { platformNames } from '../lib/sources';
 import { safeSourceMessage } from '../lib/source-diagnostics';
@@ -254,12 +254,22 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const native = player as typeof player & { setSoundPickEconomy?: (enabled: boolean) => void };
+    const deadline = sleep?.kind === 'time' ? sleep.deadline : null;
+    let slow: boolean | undefined;
     const adjust = (state: string) => {
-      native.setSoundPickEconomy?.(state === 'background' && !loading && !segment && sleep?.kind !== 'time');
+      const enabled = canSlowProgress(state, loading || !!segment, deadline, Date.now());
+      if (enabled === slow) return;
+      slow = enabled;
+      native.setSoundPickEconomy?.(enabled);
     };
     adjust(AppState.currentState ?? 'active');
     const change = AppState.addEventListener('change', adjust);
-    return () => change.remove();
+    // A JS timeout alone may be suspended on the lock screen. Reuse the
+    // real progress notifications to restore precision before the deadline.
+    const progress = deadline === null ? null : player.addListener('playbackStatusUpdate', () => {
+      if (slow) adjust(AppState.currentState ?? 'active');
+    });
+    return () => { change.remove(); progress?.remove(); };
   }, [player, loading, segment, sleep]);
 
   const start = useCallback(async (track: Track, tracks?: Track[], position = 0, history?: string[], retryCount = 0) => {

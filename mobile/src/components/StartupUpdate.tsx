@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Modal, Platform, Pressable, Text, View } from 'react-native';
 import { expo } from '../../app.json';
-import { checkRelease } from '../lib/app-update';
+import { startupRelease } from '../lib/app-update';
 import { downloadUpdate, verifyUpdate, Update } from '../lib/update-download';
 import { installUpdate } from '../lib/install-update';
 import { isMac } from '../lib/desktop';
@@ -20,13 +20,11 @@ export function StartupUpdate() {
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const request = new AbortController();
-    const timeout = setTimeout(() => request.abort(), 6000);
-    void checkRelease(expo.version, target, request.signal).then(value => {
-      clearTimeout(timeout);
-      if (value && !request.signal.aborted && AppState.currentState === 'active') setUpdate(value);
-    });
-    return () => { clearTimeout(timeout); request.abort(); active.current?.abort(); };
+    const check = startupRelease(expo.version, target, setUpdate);
+    const listener = AppState.addEventListener('change', state => check.visibility(state === 'active'));
+    check.visibility(AppState.currentState === 'active');
+    const download = active;
+    return () => { listener.remove(); check.dispose(); download.current?.abort(); };
   }, []);
 
   if (!update) return null;

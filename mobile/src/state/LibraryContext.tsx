@@ -259,8 +259,18 @@ function useLibraryState() {
   }, [library.records, ready, syncConfig, syncNow]);
   useEffect(() => {
     if (!ready || !automaticSyncEnabled(syncConfig)) return;
-    const timer = setInterval(() => { if (Platform.OS === 'web' || AppState.currentState === 'active') void syncNow(); }, 30_000);
-    const sub = AppState.addEventListener('change', state => { if (state === 'active') void syncNow(); });
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const schedule = (active: boolean) => {
+      clearInterval(timer);
+      if (active) timer = setInterval(() => {
+        if (Platform.OS === 'web' || AppState.currentState === 'active') void syncNow();
+      }, 30_000);
+    };
+    schedule(Platform.OS === 'web' || AppState.currentState === 'active');
+    const sub = AppState.addEventListener('change', state => {
+      if (Platform.OS !== 'web') schedule(state === 'active');
+      if (state === 'active') void syncNow();
+    });
     return () => { clearInterval(timer); sub.remove(); };
   }, [ready, syncConfig, syncNow]);
 
