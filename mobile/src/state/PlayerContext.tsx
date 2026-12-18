@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, Image, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { demoTracks } from '../data/catalog';
+import { artwork, demoTracks } from '../data/catalog';
 import { queueForPlayback, Segment, shuffleTrack, validSegment } from '../lib/listening';
 import { useSleepTimer, SleepSetting, SleepTimer } from './useSleepTimer';
 import { nextIndex, Track } from '../lib/model';
@@ -15,24 +15,37 @@ import { platformNames } from '../lib/sources';
 import { safeSourceMessage } from '../lib/source-diagnostics';
 import { moveQueueTrack, queueTrack, upcomingTrack } from '../lib/queue';
 import { playbackQueue, sameRecording, uniqueRecordings } from '../lib/recording-identity';
-import { isMusicArtworkURL } from '../lib/music-artwork';
-import { colorOsLyricInfo } from '../lib/media-lyrics';
+import { appleCoverURL, isMusicArtworkURL } from '../lib/music-artwork';
+import { colorOsLyricInfo, islandTimeline } from '../lib/media-lyrics';
 import { useTrackCover } from '../components/useTrackCover';
 import { useLibrary } from './LibraryContext';
 import { afterUnavailable, canStageNext } from '../lib/continuation';
 import { useSources, type ResolvedTrack } from './SourcesContext';
 import { PlaybackLyricsContext, usePlaybackLyrics } from './PlaybackLyrics';
 
+const ISLAND_KEY = 'yinxinle.iphone.islandLyrics.v1';
+type IslandPlayer = { setSoundPickLyrics?: (times: number[], lines: string[]) => void };
+type IslandSetting = { enabled: boolean; setEnabled: (value: boolean) => void };
+
 const SNAPSHOT_KEY = 'yinxinle.player.v1';
 const POSITION_KEY = 'yinxinle.player.position.v1';
 const publishColorOsLyrics = Platform.OS === 'android' && Platform.constants.Manufacturer.toLowerCase() === 'oppo';
 type PlayerTab = 'cover' | 'lyrics' | 'queue';
 
+const publishAppleCover = Platform.OS === 'ios' && !Platform.isMacCatalyst;
 function mediaArtwork(cover: unknown): string | undefined {
+  if (publishAppleCover) return appleCoverURL(cover);
   if (Platform.OS === 'android' && typeof cover === 'string' && isMusicArtworkURL(cover)) return cover;
 }
 
-function lockScreenMetadata(track: Track, artworkUrl = mediaArtwork(track.cover) ?? mediaArtwork(track.musicInfo?.img), lyricInfo?: string) {
+function trackArtwork(track: Track, cover = track.cover) {
+  if (publishAppleCover && track.source === 'demo' && typeof artwork[cover] === 'number') {
+    return Image.resolveAssetSource(artwork[cover])?.uri;
+  }
+  return mediaArtwork(cover) ?? mediaArtwork(track.musicInfo?.img);
+}
+
+function lockScreenMetadata(track: Track, artworkUrl = trackArtwork(track), lyricInfo?: string) {
   return { title: track.title, artist: track.artist, albumTitle: track.album, artworkUrl, ...(lyricInfo ? { lyricInfo } : {}) };
 }
 
@@ -48,6 +61,7 @@ function activateSession(player: {
 
 export type PlayTrackOptions = { mode?: PlayMode; playOnce?: boolean };
 type Player = {
+  islandLyrics: IslandSetting | null;
   current: Track; queue: Track[]; nextTrackId: string | null; playing: boolean; loading: boolean; buffering: boolean; phase: string; error: string; ready: boolean;
   mode: PlayMode; volume: number; sleep: SleepTimer; playOnce: boolean;
   segment: Segment | null; repeatSegment: (segment: Segment) => void; stopSegment: () => void;
@@ -126,14 +140,56 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
   const dependencies = useRef({ library, sources });
   useLayoutEffect(() => { latest.current = { current, queue, mode, playOnce, volume, status, resumePosition, historyIds, ready, loading, error }; dependencies.current = { library, sources }; });
   const hasLoadedSong = loadedTrackId === current.id;
-  const cover = useTrackCover(current, Platform.OS === 'android' && hasLoadedSong);
-  const lyrics = usePlaybackLyrics(current, publishColorOsLyrics && (loading || hasLoadedSong));
+  const cover = useTrackCover(current, (publishAppleCover || Platform.OS === 'android') && hasLoadedSong);
+  const islandPlayer = player as typeof player & IslandPlayer;
+  const supportsIsland = Platform.OS === 'ios' && !Platform.isPad && !Platform.isMacCatalyst &&
+    typeof islandPlayer.setSoundPickLyrics === 'function';
+  const [islandEnabled, setIslandEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!supportsIsland) return;
+    let active = true;
+    void AsyncStorage.getItem(ISLAND_KEY).then(value => {
+      if (active) setIslandEnabled(value === '1');
+    }, () => {
+      if (!active) return;
+      setIslandEnabled(false);
+      dependencies.current.library.setNotice('未能读取灵动岛歌词设置，已暂时关闭。');
+    });
+    return () => { active = false; };
+  }, [supportsIsland]);
+  const islandLyrics = useMemo<IslandSetting | null>(() => !supportsIsland || islandEnabled === null ? null : {
+    enabled: islandEnabled,
+    setEnabled(value) {
+      setIslandEnabled(value);
+      void AsyncStorage.setItem(ISLAND_KEY, value ? '1' : '0').catch(() => {
+        dependencies.current.library.setNotice('灵动岛歌词设置未能保存，本次播放仍然有效。');
+      });
+    },
+  }, [supportsIsland, islandEnabled]);
+  const publishIsland = islandLyrics?.enabled === true;
+  const lyrics = usePlaybackLyrics(current, (publishColorOsLyrics || publishIsland) && (loading || hasLoadedSong));
   const parsedLyrics = lyrics.current?.document?.parsed;
   const lyricOffset = lyrics.current?.offset ?? 0;
+  const sentIslandLyrics = useRef(false);
+  useEffect(() => {
+    if (!supportsIsland) return;
+    const active = publishIsland && hasLoadedSong && !loading && !error && loadedId.current === current.id;
+    if (!active && !sentIslandLyrics.current) return;
+    const { times, lines } = islandTimeline(active ? parsedLyrics : undefined, lyricOffset);
+    if (!times.length && !sentIslandLyrics.current) return;
+    islandPlayer.setSoundPickLyrics?.(times, lines);
+    sentIslandLyrics.current = times.length > 0;
+  }, [supportsIsland, publishIsland, hasLoadedSong, loading, error, current.id, parsedLyrics, lyricOffset, islandPlayer]);
   const lyricInfo = useMemo(() => publishColorOsLyrics && parsedLyrics ? colorOsLyricInfo(current, parsedLyrics, lyricOffset) : undefined, [current, lyricOffset, parsedLyrics]);
   useEffect(() => {
-    if (Platform.OS !== 'android' || !hasLoadedSong || loadedId.current !== current.id) return;
-    player.updateLockScreenMetadata(lockScreenMetadata(current, mediaArtwork(cover), lyricInfo));
+    if (!hasLoadedSong || loadedId.current !== current.id) return;
+    if (Platform.OS === 'android') {
+      player.updateLockScreenMetadata(lockScreenMetadata(current, mediaArtwork(cover), lyricInfo));
+    } else if (publishAppleCover && cover !== current.cover) {
+      // NetEase album details may arrive after the player became active.
+      const url = trackArtwork(current, cover);
+      if (url && url !== trackArtwork(current)) player.updateLockScreenMetadata(lockScreenMetadata(current, url));
+    }
   }, [cover, current, hasLoadedSong, lyricInfo, player]);
   // Give slow sources a head start without fetching the audio itself.
   const nearEnd = status.duration > 0 && status.duration - status.currentTime <= 15;
@@ -855,7 +911,7 @@ export function PlayerProvider({ children }: React.PropsWithChildren) {
     latest.current = { ...latest.current, queue: [], resumePosition: 0, loading: false, error: '' }; save();
     dependencies.current.library.setNotice('播放队列已清空，音乐已暂停');
   }, [cancel, save, setNextTrackId, stopSegment]);
-  const value = useMemo(() => ({ current, queue, nextTrackId, playing: (enginePlaying || waiting) && hasLoadedSong && !error, hasLoadedSong, loading, buffering, phase, error, ready, mode, volume, sleep, playOnce, segment, repeatSegment, stopSegment, playTrack, toggle, next, previous, seekWarning, readPosition, seek, setMode: changeMode, setVolume, removeFromQueue, setSleep, retry, cancel, releaseAudio, resumeRemote, overlay, playerTab, setPlayerTab, openLyrics, openPlayer, openAlbums, openQueue, closeOverlay, addToQueue, moveInQueue, clearQueue, streamInfo }), [current, queue, nextTrackId, hasLoadedSong, enginePlaying, waiting, loading, buffering, phase, error, ready, mode, volume, sleep, playOnce, segment, repeatSegment, stopSegment, playTrack, toggle, next, previous, seekWarning, readPosition, seek, changeMode, setVolume, removeFromQueue, setSleep, retry, cancel, releaseAudio, resumeRemote, overlay, playerTab, setPlayerTab, openLyrics, openPlayer, openAlbums, openQueue, closeOverlay, addToQueue, moveInQueue, clearQueue, streamInfo]);
+  const value = useMemo(() => ({ islandLyrics, current, queue, nextTrackId, playing: (enginePlaying || waiting) && hasLoadedSong && !error, hasLoadedSong, loading, buffering, phase, error, ready, mode, volume, sleep, playOnce, segment, repeatSegment, stopSegment, playTrack, toggle, next, previous, seekWarning, readPosition, seek, setMode: changeMode, setVolume, removeFromQueue, setSleep, retry, cancel, releaseAudio, resumeRemote, overlay, playerTab, setPlayerTab, openLyrics, openPlayer, openAlbums, openQueue, closeOverlay, addToQueue, moveInQueue, clearQueue, streamInfo }), [islandLyrics, current, queue, nextTrackId, hasLoadedSong, enginePlaying, waiting, loading, buffering, phase, error, ready, mode, volume, sleep, playOnce, segment, repeatSegment, stopSegment, playTrack, toggle, next, previous, seekWarning, readPosition, seek, changeMode, setVolume, removeFromQueue, setSleep, retry, cancel, releaseAudio, resumeRemote, overlay, playerTab, setPlayerTab, openLyrics, openPlayer, openAlbums, openQueue, closeOverlay, addToQueue, moveInQueue, clearQueue, streamInfo]);
   // Separate the visible clock from engine events. Keep listeners and
   // persistence live, but do not repaint the entire lyrics panel off-screen.
   const displayedTime = hasLoadedSong ? status.currentTime || 0 : resumePosition;

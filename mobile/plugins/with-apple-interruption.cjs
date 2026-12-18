@@ -79,6 +79,80 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
 
       Function("pause") { player in
         player.pause()`);
+  // Updating metadata through refreshActivePlayable would briefly clear the
+  // system card and its controls on every lyric. Keep the session intact.
+  const mediaFile = path.join(ios, 'MediaController.swift');
+  let media = await fs.readFile(mediaFile, 'utf8');
+  moduleText = patch(moduleText, '      Function("setSoundPickEconomy")',
+    `      Function("setSoundPickLyrics") { (player: AudioPlayer, times: [Double], lines: [String]) in
+        MediaController.shared.setSoundPickLyrics(player, times: times, lines: lines)
+      }
+
+      Function("setSoundPickEconomy")`);
+  media = patch(media, '  private var isLiveStream = false',
+    `  private var isLiveStream = false
+  private var soundPickLyrics: SoundPickLyrics?
+
+  func setSoundPickLyrics(_ player: AudioPlayer, times: [Double], lines: [String]) {
+    performOnMain { [self, player] in
+      guard self.activePlayable === player else { return }
+      self.soundPickLyrics = SoundPickLyrics(player: player.lockScreenPlayer, times: times, lines: lines) { [weak self, weak player] in
+        guard let player else { return }
+        self?.updateNowPlayingInfoOnMain(for: player)
+      }
+      self.updateNowPlayingInfoOnMain(for: player)
+    }
+  }`);
+  media = patch(media, '    activePlayable = playable', '    soundPickLyrics = nil\n    activePlayable = playable');
+  media = patch(media, '    activePlayable = nil', '    soundPickLyrics = nil\n    activePlayable = nil');
+  media = patch(media, '      applyUserMetadata(&nowPlayingInfo, from: userMetadata)',
+    `      applyUserMetadata(&nowPlayingInfo, from: userMetadata)
+      if let line = soundPickLyrics?.line(for: playable.lockScreenPlayer) {
+        nowPlayingInfo[MPMediaItemPropertyArtist] = line
+      }`);
+  // A late album URL must keep the lyric observer and remote controls alive.
+  moduleText = patch(moduleText,
+    '          MediaController.shared.refreshActivePlayable(player, options: player.lockScreenOptions)',
+    '          MediaController.shared.updateNowPlayingInfo(for: player)');
+  media = patch(media, '  private var currentArtworkUrl: URL?',
+    '  private var soundPickRetryAt: Date?\n  private var currentArtworkUrl: URL?');
+  media = patch(media, '      currentArtworkUrl = artworkUrl',
+    '      soundPickRetryAt = nil\n      currentArtworkUrl = artworkUrl');
+  media = patch(media, '    guard artworkLoadToken == nil else {',
+    `    // Do not leave the previous album in the system card while fetching.
+    info.removeValue(forKey: MPMediaItemPropertyArtwork)
+    if let retry = soundPickRetryAt, retry > Date() { return }
+    guard artworkLoadToken == nil else {`);
+  media = patch(media, '      guard let artwork else {\n        return',
+    '      guard let artwork else {\n        self.soundPickRetryAt = Date().addingTimeInterval(20)\n        return');
+  media = patch(media, '    URLSession.shared.dataTask(with: url) { data, _, error in',
+    `    if url.isFileURL || url.scheme == "data" {
+      DispatchQueue.global(qos: .utility).async {
+        let image = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+        self.performOnMain {
+          completion(image.map { picture in MPMediaItemArtwork(boundsSize: picture.size) { _ in picture } })
+        }
+      }
+      return
+    }
+    var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 10)
+    request.httpShouldHandleCookies = false
+    URLSession.shared.dataTask(with: request) { data, response, error in`);
+  media = patch(media, '      guard let data, let image = UIImage(data: data) else {',
+    `      guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+            let data, data.count <= 8 * 1024 * 1024,
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: 600,
+              kCGImageSourceShouldCacheImmediately: true
+            ] as CFDictionary) else {`);
+  media = patch(media, '      let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }',
+    '      let image = UIImage(cgImage: thumbnail)\n      let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }');
+  media = patch(media, 'import MediaPlayer', 'import ImageIO\nimport MediaPlayer');
+  await fs.copyFile(path.join(__dirname, 'SoundPickLyrics.swift'), path.join(ios, 'SoundPickLyrics.swift'));
+  await fs.writeFile(mediaFile, media);
   await fs.copyFile(path.join(__dirname, 'SoundPickInterruption.swift'), path.join(ios, 'SoundPickInterruption.swift'));
   await fs.writeFile(moduleFile, moduleText);
   await fs.writeFile(playerFile, player);

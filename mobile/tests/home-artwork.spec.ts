@@ -74,3 +74,30 @@ test('an expired provided cover triggers metadata recovery instead of remaining 
   await expect(row.locator(`img[src="${qqAlbum}"]`)).toBeVisible();
   await expect(row.locator(`img[src="${broken}"]`)).toHaveCount(0);
 });
+
+test('home artist shortcuts use verified artist photos even when song search is offline', async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 932 });
+  await page.addInitScript(() => {
+    const artists = ['北方', '南方'].map((name, index) => ({ id: 'portrait-' + index, name, image: '', addedAt: 1 }));
+    localStorage.setItem('soundpick.music-profile.v1', JSON.stringify({ name: '听众', avatar: '', artists, mix: [], generatedAt: 1 }));
+  });
+  const root = 'https://p2.music.126.net/photo==/';
+  await page.route('http://127.0.0.1:8788/request', route => {
+    const url = new URL(route.request().postDataJSON().url);
+    if (url.hostname !== 'music.163.com' || url.searchParams.get('type') !== '100') return wrap(route, {}, 503);
+    const name = url.searchParams.get('s');
+    return wrap(route, { code: 200, result: { artists: [
+      { name: '无关艺术家', img1v1Url: root + '999.jpg' },
+      { name, img1v1Url: root + (name === '北方' ? '123' : '456') + '.jpg' },
+    ] } });
+  });
+  await page.route('https://p2.music.126.net/**', route => route.fulfill({ path: path.resolve('assets/covers/forest.jpg'), contentType: 'image/jpeg' }));
+  await page.goto('/');
+  for (const [name, id] of [['北方', '123'], ['南方', '456']]) {
+    const shortcut = page.getByRole('button', { name: '打开 ' + name, exact: true });
+    const portrait = shortcut.locator('img');
+    await expect(portrait).toHaveAttribute('src', root + id + '.jpg?param=400y400');
+    await expect.poll(() => portrait.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  }
+  await expect(page.locator('img[src*="999.jpg"]')).toHaveCount(0);
+});

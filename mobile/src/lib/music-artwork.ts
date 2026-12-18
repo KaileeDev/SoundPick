@@ -1,6 +1,6 @@
 import { artistNames } from './music-profile';
 import { lookupRecordingPage } from './recording-lookup';
-import { fetchNeteaseCovers, isNeteaseArtworkURL } from './netease-artwork';
+import { fetchNeteaseCovers, isNeteaseArtworkURL, neteaseArtworkURL } from './netease-artwork';
 
 export type ArtworkRequest = { kind: 'artist'; name: string } | { kind: 'album'; name: string; artist: string; neteaseId?: string };
 const replacements: Record<string, string> = { 張: '张', 國: '国', 榮: '荣', 鄧: '邓', 陳: '陈', 奕: '奕', 學: '学', 傑: '杰', 倫: '伦', 樂: '乐', 愛: '爱' };
@@ -30,6 +30,48 @@ const sameArtists = (expected: string, actual: string[]) => {
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue => value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : {};
 
+// Only use catalogue CDNs for system requests. Local files are resolved from
+// bundled asset IDs in the player, never from a track's imported file URL.
+export function appleCoverURL(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  if (/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]{1,12000}$/.test(value)) return value;
+  if (!value.startsWith('https://') || value.length > 2048) return;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.port) return;
+    if (isMusicArtworkURL(value)) return neteaseArtworkURL(value) ?? value;
+    if (/^img[1-4]\.kuwo\.cn$/.test(url.hostname) &&
+        /^\/star\/albumcover\/\d{2,4}\/(?:[\w-]+\/)*[\w-]+\.(?:jpe?g|png|webp)$/i.test(url.pathname)) return value;
+    if (/^(?:cdn|img|d)[0-9]*\.(?:musicapp\.)?migu\.cn$/.test(url.hostname) &&
+        /\.(?:jpe?g|png|webp)$/i.test(url.pathname)) return value;
+  } catch { /* Keep the media session even if a cover is malformed. */ }
+}
+
+// A song search often returns an album instead of the requested portrait.
+// Search the artist catalogue directly and never use a collaborator's photo.
+async function artistPortrait(name: string, fetchImpl: typeof fetch, excluded: readonly string[]) {
+  const wanted = artworkName(name);
+  if (!wanted) return '';
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const result = await fetchImpl('https://music.163.com/api/search/get/web?s=' + encodeURIComponent(name) + '&type=100&limit=6&offset=0',
+      { credentials: 'omit', signal: controller.signal, headers: { Accept: 'application/json' } });
+    if (!result.ok || Number(result.headers.get('content-length')) > 128 * 1024) return '';
+    const raw = await result.text();
+    if (raw.length > 128 * 1024 || controller.signal.aborted) return '';
+    const data = object(JSON.parse(raw)), artists = object(data.result).artists;
+    if (data.code !== 200 || !Array.isArray(artists)) return '';
+    const match = artists.slice(0, 6).map(object).find(a => typeof a.name === 'string' && artworkName(a.name) === wanted);
+    if (!match) return '';
+    for (const image of [match.img1v1Url, match.picUrl]) {
+      const url = neteaseArtworkURL(image);
+      if (url && !excluded.includes(url)) return url;
+    }
+  } catch { /* Retain QQ and Kugou recovery for errors and missing portraits. */ }
+  finally { clearTimeout(timer); }
+  return '';
+}
+
 /** Public artwork metadata only; no media URL resolution or source-script execution. */
 export async function fetchMusicArtwork(request: ArtworkRequest, fetchImpl: typeof fetch = fetch, excluded: readonly string[] = []): Promise<string> {
   if (request.kind === 'album' && request.neteaseId) {
@@ -37,6 +79,10 @@ export async function fetchMusicArtwork(request: ArtworkRequest, fetchImpl: type
     return excluded.includes(cover) ? '' : cover;
   }
   if (!request.name.trim() || request.name.length > 120) return '';
+  if (request.kind === 'artist') {
+    const portrait = await artistPortrait(request.name, fetchImpl, excluded);
+    if (portrait) return portrait;
+  }
   const query = request.kind === 'artist' ? request.name : `${request.name} ${artistNames(request.artist)[0] || ''}`.slice(0, 120);
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000);
   try {

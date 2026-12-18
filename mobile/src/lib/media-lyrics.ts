@@ -35,3 +35,19 @@ export function colorOsLyricInfo(track: Pick<Track, 'id' | 'title' | 'artist'>, 
   const payload = JSON.stringify({ songId: track.id, songName: track.title, artist: track.artist, lyricType: 0, noLyric: false, lyric });
   return utf8Bytes(payload) <= MAX_MEDIA_LYRIC_BYTES ? payload : undefined;
 }
+
+// NiceAperture uses the subtitle of the system playback card. Send only the
+// primary line at each timestamp, leaving translations in the in-app view.
+export function islandTimeline(lyrics: ParsedLyrics | undefined, offset: number) {
+  const times: number[] = [], lines: string[] = [];
+  if (!lyrics?.synced) return { times, lines };
+  const delay = normalizeLyricOffset(offset);
+  for (const line of lyrics.lines) {
+    const time = Math.max(0, Math.round((line.time + delay) * 1000) / 1000);
+    const text = Array.from(line.text.split('\n', 1)[0].trim()).slice(0, 256).join('');
+    // A negative offset may move several cues to the beginning.
+    if (times.at(-1) === time) lines[lines.length - 1] = text;
+    else { times.push(time); lines.push(text); }
+  }
+  return { times, lines };
+}
