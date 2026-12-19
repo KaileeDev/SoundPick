@@ -2,7 +2,7 @@
   "expo": {
     "name": "拾音",
     "slug": "yinxinle",
-    "version": "0.7.5",
+    "version": "0.7.2",
     "scheme": "yinxinle",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -31,7 +31,7 @@
         "android.permission.INTERNET"
       ],
       "predictiveBackGestureEnabled": true,
-      "versionCode": 30
+      "versionCode": 31
     },
     "web": {
       "favicon": "./assets/favicon-monochrome.png",
