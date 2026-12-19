@@ -80,7 +80,11 @@ const ClockContext = createContext({ time: 0, duration: 0 });
 export function PlayerProvider({ children }: React.PropsWithChildren) {
   const library = useLibrary(), sources = useSources();
   const { sharePlayback, publishPlayback } = library;
-  const player = useAudioPlayer(null, { updateInterval: 500 });
+  const player = useAudioPlayer(null, {
+    updateInterval: 500,
+    // Keep decoding and queue control on iOS. AirPlay carries audio via the session.
+    ...(Platform.OS === 'ios' && !Platform.isMacCatalyst ? { allowsExternalPlayback: false } : {}),
+  });
   const status = useAudioPlayerStatus(player);
   const [hiddenClock, setHiddenClock] = useState<{ id: string; time: number } | null>(null);
   const lockScreenPlayer = useRef<typeof player | null>(null);

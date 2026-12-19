@@ -16,6 +16,11 @@ module.exports = config => withDangerousMod(config, ['ios', async config => {
   const playerFile = path.join(ios, 'AudioPlayer.swift');
   let moduleText = await fs.readFile(moduleFile, 'utf8');
   let player = await fs.readFile(playerFile, 'utf8');
+  // A media services reset creates a new AVPlayer with external playback on by default.
+  player = patch(player, '    ref = AudioUtils.createAVPlayer(from: source)',
+    `    let allowExternal = ref.allowsExternalPlayback
+    ref = AudioUtils.createAVPlayer(from: source)
+    ref.allowsExternalPlayback = allowExternal`);
   player = patch(player, '  var wasPlaying = false', '  let soundPickIntent = SoundPickInterruption()\n  private var soundPickEconomy = false\n  var wasPlaying = false');
   player = patch(player, '  func play(at rate: Float) {', '  func play(at rate: Float) {\n    soundPickIntent.request(outputs: SoundPickInterruption.currentOutputs())');
   for (const declaration of ['func pause()', 'func replaceWithPreloadedItem(_ item: AVPlayerItem?)',

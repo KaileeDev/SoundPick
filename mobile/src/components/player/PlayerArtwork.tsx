@@ -132,9 +132,9 @@ export function PlayerCover({ cover, size, radius, next }: { cover: string; size
   </View>;
 }
 
-export function NowPlayingCover({ cover, size }: { cover: string; size: number }) {
+export function NowPlayingCover({ cover, size, radius = 14 }: ArtSize & { cover: string }) {
   const next = useNextArtwork(cover);
-  return <PlayerCover cover={cover} size={size} radius={14} next={next} />;
+  return <PlayerCover cover={cover} size={size} radius={radius} next={next} />;
 }
 
 export function PlayerArtwork({ cover, title, size, height = size }: { cover: string; title: string; size: number; height?: number }) {

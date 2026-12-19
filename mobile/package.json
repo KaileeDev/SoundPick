@@ -1,6 +1,6 @@
 {
   "name": "yinxinle",
-  "version": "0.7.3",
+  "version": "0.7.5",
   "main": "index.ts",
   "expo": {
     "autolinking": {

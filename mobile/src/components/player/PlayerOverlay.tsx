@@ -1,5 +1,6 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { ChevronDown, Disc3, X } from 'lucide-react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { usePlayer, usePlaybackClock } from '../../state/PlayerContext';
@@ -14,6 +15,12 @@ import { PlayerArtwork, PlayerBackdrop, usePlayerPalette } from './PlayerArtwork
 import { PlayerPalette } from '../../lib/player-palette';
 import { PlayerAlbums } from './PlayerAlbums';
 import { useTrackCover } from '../useTrackCover';
+import { isMac } from '../../lib/desktop';
+
+// Older native builds and the iOS 14 adapter do not register this view.
+const AirPlayButton = Platform.OS === 'ios' && !Platform.isMacCatalyst && requireOptionalNativeModule('SoundPickAirPlay')
+  ? requireNativeViewManager<ViewProps & { iconColor: string }>('SoundPickAirPlay')
+  : null;
 
 function LiveLyrics({ immersive = false, palette, fontSize }: { immersive?: boolean; palette?: PlayerPalette; fontSize?: number }) {
   const p = usePlayer(), clock = usePlaybackClock();
@@ -32,7 +39,7 @@ function CoverContent({ cover, compact, width, height }: { cover: string; compac
     contentContainerStyle={{ flexGrow: 1, paddingHorizontal: padding, paddingVertical: small ? 8 : 16, gap: compact ? 28 : small ? 10 : 22,
       width: '100%', maxWidth: compact ? 820 : 500, alignSelf: 'center', alignItems: 'center',
       flexDirection: compact ? 'row' : 'column', justifyContent: 'center' }}>
-    <SwipeArtwork cover={cover} size={size} />
+    <SwipeArtwork cover={cover} size={size} round={!isMac && height > width} />
     <View style={{ width: compact ? undefined : '100%', flex: compact ? 1 : undefined, minWidth: 0, gap: small ? 2 : 10 }}>
       <View style={[ui.row, { gap: 6 }]}>
         <View style={ui.flex}>
@@ -84,9 +91,10 @@ function PlayerOverlayContent({ cover, width, height, wide, palette, albumColors
   if (!p.overlay) return null;
   if (p.overlay === 'albums') return <Modal supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']} visible animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={p.openPlayer}><SafeAreaProvider><SafeAreaView testID="full-player" style={{ flex: 1, backgroundColor: '#2B2924' }}><PlayerAlbums /></SafeAreaView></SafeAreaProvider></Modal>;
   const queueOnly = p.overlay === 'queue';
+  const portraitDisc = !isMac && height > width;
   return <Modal supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']} visible animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={p.closeOverlay}><SafeAreaProvider><SafeAreaView testID="full-player" style={{ flex: 1, backgroundColor: albumColors ? palette.background : colors.bg }}>
     {albumColors && <PlayerBackdrop palette={palette} />}
-    {wide && !queueOnly && <View pointerEvents="none" style={{ position: 'absolute', left: -width * .018, top: height * .06 }}><PlayerArtwork cover={cover} title={p.current.title} size={Math.min(width * .57, height * 1.02)} height={Math.min(width * .57, height * .75)} /></View>}
+    {wide && !queueOnly && !portraitDisc && <View pointerEvents="none" style={{ position: 'absolute', left: -width * .018, top: height * .06 }}><PlayerArtwork cover={cover} title={p.current.title} size={Math.min(width * .57, height * 1.02)} height={Math.min(width * .57, height * .75)} /></View>}
     <View testID="player-heading" {...swipe} style={[ui.row, { paddingHorizontal: width < 600 ? 8 : 20, paddingTop: wide && !queueOnly ? height * .025 : lowLandscape ? 2 : 8,
       paddingBottom: wide && !queueOnly ? 0 : 4, justifyContent: 'space-between', gap: width < 360 ? 2 : 8 }]}>
       <IconButton icon={ChevronDown} label="收起播放器" color={wide && !queueOnly ? palette.ink : colors.ink} onPress={p.closeOverlay} style={wide && !queueOnly ? { backgroundColor: palette.glass } : undefined} />
@@ -96,11 +104,16 @@ function PlayerOverlayContent({ cover, width, height, wide, palette, albumColors
       </View>}
       {wide && !queueOnly && <ExtraControls tint={palette.ink} only={['favorite']} />}
       {queueOnly && <><IconButton icon={Disc3} label="歌曲封面浏览" onPress={p.openAlbums} /><PlayButton /></>}
-      <IconButton icon={X} label="关闭播放器" color={wide && !queueOnly ? palette.ink : colors.ink} onPress={p.closeOverlay} style={wide && !queueOnly ? { backgroundColor: palette.glass } : undefined} />
+      {AirPlayButton && !queueOnly
+        ? <AirPlayButton testID="player-airplay" iconColor={wide ? palette.ink : colors.ink}
+            style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: wide ? palette.glass : 'transparent' }} />
+        : <IconButton icon={X} label="关闭播放器" color={wide && !queueOnly ? palette.ink : colors.ink} onPress={p.closeOverlay} style={wide && !queueOnly ? { backgroundColor: palette.glass } : undefined} />}
     </View>
     {queueOnly ? <QueuePanel /> : wide ? <>
       <View testID="player-split-layout" style={{ flex: 1, minHeight: 0, flexDirection: 'row', width: '100%', paddingTop: height * .025 }}>
-        <View style={{ width: '50%' }} />
+        <View style={{ width: '50%', alignItems: 'center', justifyContent: 'center' }}>
+          {portraitDisc && <SwipeArtwork cover={cover} size={width * .44} round />}
+        </View>
         <View style={{ flex: 1, minWidth: 0, minHeight: 0, paddingRight: width * .067, gap: 12 }}>
           <View style={{ gap: 3 }}><Label accessibilityRole="header" numberOfLines={2} style={{ color: palette.ink, fontSize: 36 * scale, fontWeight: '700', lineHeight: 48 * scale }}>{p.current.title}</Label><View style={[ui.row, { gap: 12, flexWrap: 'wrap' }]}><Label numberOfLines={1} style={{ fontSize: 24 * scale, color: palette.ink, maxWidth: '50%' }}>{p.current.artist}</Label><PlaybackMetadata compact tint={palette.ink} /></View></View>
           <LiveLyrics immersive palette={palette} fontSize={36 * scale} />
